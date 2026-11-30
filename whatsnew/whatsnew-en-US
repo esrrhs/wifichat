@@ -1,3 +1,5 @@
-WiFiChat 0.2.4:
-- Fix ANR / UI freeze on launch on real devices by moving Shizuku/Session startup and privilege checks off the main thread
-- Remove 256-thread full port scan fallback in wireless-debug port discovery when /proc/net/tcp is restricted
+WiFiChat 0.2.5:
+- Full Simplified Chinese localization and in-app language selector (System / 中文 / English)
+- Developer options check with one-tap jump to Settings when disabled
+- Shizuku-style notification shade pairing: enter only the 6-digit code from the top notification
+- CI localization parity & manifest checks
