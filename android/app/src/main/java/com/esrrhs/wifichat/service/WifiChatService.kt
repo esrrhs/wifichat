@@ -14,6 +14,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.esrrhs.wifichat.MainActivity
 import com.esrrhs.wifichat.R
+import com.esrrhs.wifichat.data.ChatHistoryStore
+import com.esrrhs.wifichat.data.HistoryEntry
 import com.esrrhs.wifichat.wifi.AndroidWifiHost
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import com.esrrhs.wifichat.wifi.ShizukuShell
@@ -51,8 +53,13 @@ class WifiChatService : Service() {
         val isMine: Boolean = false,
         val targetPeer: String = "",
         val path: String = "",
-        val size: Int = 0,
+        val size: Long = 0,
         val timeMs: Long = System.currentTimeMillis(),
+        val doneGens: Long = 0,
+        val totalGens: Long = 0,
+        val bytes: Long = 0,
+        val bytesPerSec: Double = 0.0,
+        val complete: Boolean = false,
     ) {
         enum class Kind { CHAT, FILE, SYSTEM, PROGRESS }
     }
@@ -78,11 +85,13 @@ class WifiChatService : Service() {
         val ssids: List<String> = emptyList(),
         val statusText: String = "Idle",
         val sending: Boolean = false,
+        val canRetryFile: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val hostRef = AtomicReference<AndroidWifiHost?>(null)
     private val sessionRef = AtomicReference<Session?>(null)
+    private val history by lazy { ChatHistoryStore(applicationContext) }
 
     private val _state = MutableStateFlow(LinkState())
     val state: StateFlow<LinkState> = _state.asStateFlow()
@@ -97,6 +106,8 @@ class WifiChatService : Service() {
     val toast: SharedFlow<String> = _toast.asSharedFlow()
 
     private var lineSeq = 0L
+    private var lastFilePath: String? = null
+    private var lastFilePeer: String? = null
 
     private val listener = object : EventListener {
         override fun onChat(
@@ -141,7 +152,7 @@ class WifiChatService : Service() {
                     peerId = peerID.orEmpty(),
                     text = fileName.orEmpty(),
                     path = savedPath.orEmpty(),
-                    size = size.toInt(),
+                    size = size,
                     direct = direct,
                     isOpenChannel = _state.value.openChannel,
                     targetPeer = if (direct) peerID.orEmpty() else "",
@@ -176,6 +187,11 @@ class WifiChatService : Service() {
                     id = nextId(),
                     kind = ChatLine.Kind.PROGRESS,
                     text = msg,
+                    doneGens = doneGens,
+                    totalGens = totalGens,
+                    bytes = bytes,
+                    bytesPerSec = bps,
+                    complete = complete,
                 ),
                 coalesceProgress = true,
             )
@@ -198,6 +214,9 @@ class WifiChatService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        val restored = history.load().map { it.toChatLine() }
+        _messages.value = restored
+        lineSeq = restored.maxOfOrNull { it.id } ?: 0L
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -223,6 +242,7 @@ class WifiChatService : Service() {
 
     override fun onDestroy() {
         runCatching { sessionRef.getAndSet(null)?.stop() }
+        runCatching { hostRef.getAndSet(null)?.close() }
         ShizukuShell.unbind()
         instance = null
         scope.cancel()
@@ -237,74 +257,89 @@ class WifiChatService : Service() {
         prefix: String,
     ) {
         stopLink()
-        // Prefer embedded ADB; fall back to external Shizuku if present.
-        val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
-        if (!adbReady) {
-            runCatching { ShizukuShell.ensureBound() }
-        }
-        val host = AndroidWifiHost(this)
-        hostRef.set(host)
-        var rxOnly = rxOnlyIn
-        val backend = PrivilegeShell.backend()
-        if (!rxOnly && backend == PrivilegeShell.Backend.NONE) {
-            rxOnly = true
+        try {
+            // Prefer embedded ADB; fall back to external Shizuku if present.
+            val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
+            if (!adbReady) {
+                runCatching { ShizukuShell.ensureBound() }
+            }
+            val host = AndroidWifiHost(this)
+            hostRef.set(host)
+            var rxOnly = rxOnlyIn
+            val backend = PrivilegeShell.backend()
+            if (!rxOnly && backend == PrivilegeShell.Backend.NONE) {
+                rxOnly = true
+                append(
+                    ChatLine(
+                        id = nextId(),
+                        kind = ChatLine.Kind.SYSTEM,
+                        text = "No privileged shell — RX-only. Open Settings → Activate SoftAP TX (wireless debugging pair), or authorize Shizuku.",
+                    ),
+                )
+            } else if (backend != PrivilegeShell.Backend.NONE) {
+                append(
+                    ChatLine(
+                        id = nextId(),
+                        kind = ChatLine.Kind.SYSTEM,
+                        text = when (backend) {
+                            PrivilegeShell.Backend.ADB -> "Embedded ADB shell ready — SoftAP TX + privileged scan enabled."
+                            PrivilegeShell.Backend.SHIZUKU -> "Shizuku shell ready — SoftAP TX + privileged scan enabled."
+                            PrivilegeShell.Backend.NONE -> ""
+                        },
+                    ),
+                )
+            }
+
+            val downloadDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
+            val cfg = SessionConfig().also {
+                it.setNick(nick)
+                it.setKey(key)
+                it.setStealth(stealth)
+                it.setRXOnly(rxOnly)
+                it.setPrefix(prefix)
+                it.setDownloadDir(downloadDir)
+            }
+
+            val session = withContext(Dispatchers.Default) {
+                Session(host, cfg, listener)
+            }
+            sessionRef.set(session)
+            withContext(Dispatchers.Default) { session.start() }
+
+            val idJson = JSONObject(session.identityJSON())
+            _state.value = _state.value.copy(
+                running = true,
+                identityNick = idJson.optString("nick"),
+                identityPeerId = idJson.optString("peerId"),
+                canTransmit = host.canTransmit() && !rxOnly,
+                rxOnly = rxOnly,
+                stealth = stealth,
+                openChannel = key.isBlank(),
+                statusText = if (rxOnly) "Listening (RX-only)" else "On air",
+            )
+            refreshStatus()
+            refreshPeers()
+        } catch (t: Throwable) {
+            runCatching { sessionRef.getAndSet(null)?.stop() }
+            runCatching { hostRef.getAndSet(null)?.close() }
+            _state.value = LinkState(statusText = "Start failed")
             append(
                 ChatLine(
                     id = nextId(),
                     kind = ChatLine.Kind.SYSTEM,
-                    text = "No privileged shell — RX-only. Open Settings → Activate SoftAP TX (wireless debugging pair), or authorize Shizuku.",
-                ),
-            )
-        } else if (backend != PrivilegeShell.Backend.NONE) {
-            append(
-                ChatLine(
-                    id = nextId(),
-                    kind = ChatLine.Kind.SYSTEM,
-                    text = when (backend) {
-                        PrivilegeShell.Backend.ADB -> "Embedded ADB shell ready — SoftAP TX + privileged scan enabled."
-                        PrivilegeShell.Backend.SHIZUKU -> "Shizuku shell ready — SoftAP TX + privileged scan enabled."
-                        PrivilegeShell.Backend.NONE -> ""
-                    },
+                    text = "Link start failed: ${t.message ?: t.javaClass.simpleName}",
                 ),
             )
         }
-
-        val downloadDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
-        val cfg = SessionConfig().also {
-            it.setNick(nick)
-            it.setKey(key)
-            it.setStealth(stealth)
-            it.setRXOnly(rxOnly)
-            it.setPrefix(prefix)
-            it.setDownloadDir(downloadDir)
-        }
-
-        val session = withContext(Dispatchers.Default) {
-            Session(host, cfg, listener)
-        }
-        sessionRef.set(session)
-        withContext(Dispatchers.Default) { session.start() }
-
-        val idJson = JSONObject(session.identityJSON())
-        _state.value = _state.value.copy(
-            running = true,
-            identityNick = idJson.optString("nick"),
-            identityPeerId = idJson.optString("peerId"),
-            canTransmit = host.canTransmit() && !rxOnly,
-            rxOnly = rxOnly,
-            stealth = stealth,
-            openChannel = key.isBlank(),
-            statusText = if (rxOnly) "Listening (RX-only)" else "On air",
-        )
-        refreshStatus()
-        refreshPeers()
     }
 
     private suspend fun stopLink() {
         withContext(Dispatchers.Default) {
             sessionRef.getAndSet(null)?.stop()
         }
-        hostRef.set(null)
+        withContext(Dispatchers.IO) {
+            hostRef.getAndSet(null)?.close()
+        }
         _state.value = LinkState(statusText = "Idle")
     }
 
@@ -364,6 +399,9 @@ class WifiChatService : Service() {
 
     fun sendFile(path: String, peer: String? = null) {
         val session = sessionRef.get() ?: return
+        lastFilePath = path
+        lastFilePeer = peer
+        _state.value = _state.value.copy(canRetryFile = File(path).isFile)
         scope.launch {
             _state.value = _state.value.copy(sending = true)
             try {
@@ -374,8 +412,16 @@ class WifiChatService : Service() {
                 append(
                     ChatLine(
                         id = nextId(),
-                        kind = ChatLine.Kind.SYSTEM,
-                        text = "File queued on air: ${File(path).name}",
+                        kind = ChatLine.Kind.FILE,
+                        nick = _state.value.identityNick.ifEmpty { "me" },
+                        peerId = _state.value.identityPeerId,
+                        text = File(path).name,
+                        direct = !peer.isNullOrBlank(),
+                        isOpenChannel = _state.value.openChannel,
+                        isMine = true,
+                        targetPeer = peer.orEmpty(),
+                        path = path,
+                        size = File(path).length(),
                     ),
                 )
             } catch (t: Throwable) {
@@ -391,6 +437,12 @@ class WifiChatService : Service() {
                 refreshStatus()
             }
         }
+    }
+
+    fun retryLastFile() {
+        val path = lastFilePath ?: return
+        if (File(path).isFile) sendFile(path, lastFilePeer)
+        else _toast.tryEmit("The last file is no longer available")
     }
 
     fun rotateIdentity() {
@@ -492,6 +544,9 @@ class WifiChatService : Service() {
     }
 
     private fun append(line: ChatLine, coalesceProgress: Boolean = false) {
+        if (line.kind == ChatLine.Kind.CHAT || line.kind == ChatLine.Kind.FILE) {
+            history.append(line.toHistoryEntry())
+        }
         _messages.update { prev ->
             val cur = prev.toMutableList()
             if (coalesceProgress && cur.isNotEmpty() && cur.last().kind == ChatLine.Kind.PROGRESS) {
@@ -507,6 +562,38 @@ class WifiChatService : Service() {
     }
 
     private fun nextId(): Long = synchronized(this) { ++lineSeq }
+
+    private fun ChatLine.toHistoryEntry() = HistoryEntry(
+        id = id,
+        kind = kind.name,
+        nick = nick,
+        peerId = peerId,
+        text = text,
+        direct = direct,
+        micro = micro,
+        openChannel = isOpenChannel,
+        mine = isMine,
+        targetPeer = targetPeer,
+        path = path,
+        size = size,
+        timeMs = timeMs,
+    )
+
+    private fun HistoryEntry.toChatLine() = ChatLine(
+        id = id,
+        kind = runCatching { ChatLine.Kind.valueOf(kind) }.getOrDefault(ChatLine.Kind.SYSTEM),
+        nick = nick,
+        peerId = peerId,
+        text = text,
+        direct = direct,
+        micro = micro,
+        isOpenChannel = openChannel,
+        isMine = mine,
+        targetPeer = targetPeer,
+        path = path,
+        size = size,
+        timeMs = timeMs,
+    )
 
     private fun createChannel() {
         val mgr = getSystemService(NotificationManager::class.java)

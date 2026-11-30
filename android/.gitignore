@@ -1,6 +1,7 @@
 /.gradle/
 /.kotlin/
 /build/
+/adb-runtime/build/
 /app/build/
 /app/libs/*.aar
 /app/libs/*.jar

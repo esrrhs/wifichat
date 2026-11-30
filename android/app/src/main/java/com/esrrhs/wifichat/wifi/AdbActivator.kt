@@ -25,7 +25,7 @@ object AdbActivator {
     )
 
     fun status(context: Context): Status {
-        AdbKeyStore.ensureAssets(context)
+        AdbKeyStore.ensureIdentity(context)
         return Status(
             paired = PairState.isPaired(context),
             connected = AdbShellController.isConnected(),
@@ -52,7 +52,7 @@ object AdbActivator {
 
     /** Discover pairing port advertised while the system pairing sheet is open. */
     suspend fun discoverPairPort(context: Context): Int = withContext(Dispatchers.IO) {
-        AdbKeyStore.ensureAssets(context)
+        AdbKeyStore.ensureIdentity(context)
         AdbShellController.findPairPort(context)
     }
 
@@ -66,7 +66,7 @@ object AdbActivator {
         code: String,
         host: String = "127.0.0.1",
     ): Result<String> = withContext(Dispatchers.IO) {
-        AdbKeyStore.ensureAssets(context)
+        AdbKeyStore.ensureIdentity(context)
         if (pairPort <= 0) return@withContext Result.failure(IllegalArgumentException("invalid pair port"))
         val r = AdbPairClient.pair(host, pairPort, code.trim())
         if (!r.ok) {
@@ -83,7 +83,7 @@ object AdbActivator {
     }
 
     suspend fun reconnect(context: Context): Boolean = withContext(Dispatchers.IO) {
-        AdbKeyStore.ensureAssets(context)
+        AdbKeyStore.ensureIdentity(context)
         AdbShellController.ensureConnected()
     }
 }

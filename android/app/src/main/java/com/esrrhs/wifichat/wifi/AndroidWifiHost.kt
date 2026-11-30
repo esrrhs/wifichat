@@ -83,6 +83,11 @@ class AndroidWifiHost(
         }
     }
 
+    fun close() {
+        runCatching { setSSID("") }
+            .onFailure { Log.w(TAG, "SoftAP cleanup failed", it) }
+    }
+
     @SuppressLint("MissingPermission")
     private fun scanViaWifiManager(): List<ScanBeacon> {
         try {

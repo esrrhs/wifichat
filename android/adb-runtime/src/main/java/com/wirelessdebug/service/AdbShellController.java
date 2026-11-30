@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 无 root 无线调试控制通道：app 用内置的已授权 adb key（PC key + 官方格式证书）
+ * 无 root 无线调试控制通道：app 用本地生成的已授权 ADB identity（私钥 + 官方格式证书）
  * 直连本机 Android 11+ 无线调试端口（STLS 升级 + TLS1.3），以 shell 身份执行
  * input/am/uiautomator 等命令控制手机。无需 Shizuku、无需安装任何东西。
  */
@@ -41,7 +41,7 @@ public class AdbShellController {
     private static volatile AdbClient adb;
     private static long lastUsedMs;
     private static long lastFailMs;
-    /** 设备侧拒绝内置 key（授权失效/被撤销），需重新配对。 */
+    /** 设备侧拒绝本地 identity（授权失效/被撤销），需重新配对。 */
     private static volatile boolean authRejected = false;
 
     public static class Result {
@@ -136,7 +136,7 @@ public class AdbShellController {
     }
 
     /** 获取（或建立）连接。 */
-    /** 设备侧是否拒绝过内置 key（授权失效/被撤销）。 */
+    /** 设备侧是否拒绝过本地 identity（授权失效/被撤销）。 */
     public static boolean isAuthRejected() { return authRejected; }
 
     private static AdbClient getClient() throws Exception {
@@ -145,9 +145,9 @@ public class AdbShellController {
         if (lastFailMs > 0 && System.currentTimeMillis() - lastFailMs < 8_000) return null;
         Context ctx = WdbContext.get();
         if (ctx == null) return null;
-        // 1) 加载内置 key + 客户端证书（PEM 直载，Android 原生解析）
-        File dir = new File(ctx.getFilesDir(), AdbKeyStore.ASSET_DIR);
-        AdbKeyStore.ensureAssets(ctx);
+        // 1) 加载本地 key + 客户端证书（PEM 直载，Android 原生解析）
+        File dir = new File(ctx.getFilesDir(), AdbKeyStore.IDENTITY_DIR);
+        AdbKeyStore.ensureIdentity(ctx);
         File keyFile = new File(dir, AdbKeyStore.ADB_KEY);
         File certFile = new File(dir, AdbKeyStore.ADB_CERT);
         if (!keyFile.exists() || !certFile.exists()) return null;

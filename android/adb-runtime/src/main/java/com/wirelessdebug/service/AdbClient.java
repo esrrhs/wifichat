@@ -132,7 +132,7 @@ public class AdbClient {
         }
     }
 
-    /** 同一 socket 上升级 TLS（带内置客户端证书），用于无线调试 STLS 连接端口。 */
+    /** 同一 socket 上升级 TLS（带本地客户端证书），用于无线调试 STLS 连接端口。 */
     private void upgradeTls(String host, int port) throws Exception {
         SSLContext sc = SSLContext.getInstance("TLS");
         sc.init(buildKeyManagers(), new TrustManager[]{new X509TrustManager() {

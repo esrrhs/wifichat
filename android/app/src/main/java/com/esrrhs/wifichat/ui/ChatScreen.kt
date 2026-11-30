@@ -282,6 +282,8 @@ fun ChatScreen(
                 onDraft = vm::setDraft,
                 onSend = vm::sendDraft,
                 onAttach = onPickFile,
+                canRetry = link.canRetryFile && !link.sending,
+                onRetry = vm::retryLastFile,
             )
         }
     }
@@ -653,7 +655,21 @@ private fun MessageBubble(
     when (line.kind) {
         WifiChatService.ChatLine.Kind.SYSTEM, WifiChatService.ChatLine.Kind.PROGRESS -> {
             Text(
-                text = "· $time  ${line.text}",
+                text = buildString {
+                    append("· ")
+                    append(time)
+                    append("  ")
+                    append(line.text)
+                    if (line.kind == WifiChatService.ChatLine.Kind.PROGRESS && line.totalGens > 0) {
+                        append("  ")
+                        append((line.doneGens * 100 / line.totalGens).coerceIn(0, 100))
+                        append('%')
+                        if (line.bytes > 0) {
+                            append("  ")
+                            append(formatBytes(line.bytes))
+                        }
+                    }
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -706,7 +722,7 @@ private fun MessageBubble(
                 ) {
                     Text(
                         text = if (line.kind == WifiChatService.ChatLine.Kind.FILE) {
-                            "📎 ${line.text} (${line.size} B)\n${line.path}"
+                            "📎 ${line.text} (${formatBytes(line.size)})\n${line.path}"
                         } else {
                             line.text
                         },
@@ -719,6 +735,22 @@ private fun MessageBubble(
     }
 }
 
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    return if (value >= 10 || value == value.toLong().toDouble()) {
+        "%.0f %s".format(Locale.US, value, units[unit])
+    } else {
+        "%.1f %s".format(Locale.US, value, units[unit])
+    }
+}
+
 @Composable
 private fun Composer(
     draft: String,
@@ -728,6 +760,8 @@ private fun Composer(
     onDraft: (String) -> Unit,
     onSend: () -> Unit,
     onAttach: () -> Unit,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
@@ -739,6 +773,11 @@ private fun Composer(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (canRetry) {
+                IconButton(onClick = onRetry) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry last file")
+                }
+            }
             IconButton(onClick = onAttach, enabled = enabled) {
                 Icon(Icons.Default.AttachFile, contentDescription = "Send file")
             }
@@ -795,7 +834,7 @@ private fun HelpSheet(
             )
             HelpSection(
                 title = "4. Ephemeral Privacy",
-                body = "Keys exist in RAM only. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC.",
+                body = "Chat encryption keys exist in RAM only. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC. The wireless-debugging transport identity is stored privately on this installation.",
             )
 
             FilledTonalButton(

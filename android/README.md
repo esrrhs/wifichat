@@ -56,4 +56,4 @@ Requirements: JDK 17, Android SDK + NDK, Go 1.26+, `gomobile`.
 
 * Phone SoftAP is single-slot (`ascii91`); throughput matches the “mobile hotspot” rows in the main README bench table.
 * Incoming files land under the app private `files/downloads/` directory.
-* `adb-runtime` ships a WiFiChat-specific ADB client identity under `assets/adb/` (not a shared third-party key).
+* `adb-runtime` generates an independent ADB client identity on first launch and stores it in the app-private directory; no private ADB key is packaged in the APK.

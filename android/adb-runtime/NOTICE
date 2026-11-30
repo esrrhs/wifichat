@@ -3,4 +3,5 @@ adb-runtime contains code derived from:
   which implements AOSP adb pair / STLS protocols and a pure-Java SPAKE2 port
   of BoringSSL spake25519.c.
 
-WiFiChat ships its own generated ADB client identity (assets/adb/*).
+WiFiChat generates an independent ADB client identity on first launch and
+stores it in the app-private directory. No private ADB key is shipped.

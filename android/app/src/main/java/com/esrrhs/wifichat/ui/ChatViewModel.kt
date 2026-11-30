@@ -230,6 +230,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         WifiChatService.instance?.sendFile(path, target)
     }
 
+    fun retryLastFile() {
+        WifiChatService.instance?.retryLastFile()
+    }
+
     fun rotate() {
         WifiChatService.instance?.rotateIdentity()
     }

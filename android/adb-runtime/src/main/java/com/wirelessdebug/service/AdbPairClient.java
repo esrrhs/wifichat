@@ -34,9 +34,9 @@ import javax.net.ssl.X509TrustManager;
 
 /**
  * 无线调试配对协议客户端（Android 11+ 官方 adb pair）。
- * 流程：TLS1.3(客户端证书=内置adbkey) -> 导出 key material("adb-label",64)
- *     -> SPAKE2(密码=6位码+导出密钥) -> AES-128-GCM 加密交换 PeerInfo(内置公钥)
- * 配对成功后设备把内置公钥写入 adb_keys 白名单，之后 AdbShellController 可直连。
+ * 流程：TLS1.3(客户端证书=本地ADB identity) -> 导出 key material("adb-label",64)
+ *     -> SPAKE2(密码=6位码+导出密钥) -> AES-128-GCM 加密交换 PeerInfo(本地公钥)
+ * 配对成功后设备把本地公钥写入 adb_keys 白名单，之后 AdbShellController 可直连。
  * 无 root、无 Shizuku、无需安装任何程序。
  */
 public class AdbPairClient {
@@ -75,11 +75,11 @@ public class AdbPairClient {
             if (codeTrim.length() != 6) return new Result(false, "请输入 6 位配对码");
             byte[] codeBytes = codeTrim.getBytes(StandardCharsets.US_ASCII);
 
-            java.io.File dir = new java.io.File(WdbContext.get().getFilesDir(), AdbKeyStore.ASSET_DIR);
-            AdbKeyStore.ensureAssets(WdbContext.get());
+            java.io.File dir = new java.io.File(WdbContext.get().getFilesDir(), AdbKeyStore.IDENTITY_DIR);
+            AdbKeyStore.ensureIdentity(WdbContext.get());
             java.io.File keyFile = new java.io.File(dir, AdbKeyStore.ADB_KEY);
             java.io.File certFile = new java.io.File(dir, AdbKeyStore.ADB_CERT);
-            if (!keyFile.exists() || !certFile.exists()) return new Result(false, "内置 adb key 缺失");
+            if (!keyFile.exists() || !certFile.exists()) return new Result(false, "ADB identity unavailable");
 
             PrivateKey key = AdbClient.loadKey(new String(readBytes(keyFile), StandardCharsets.UTF_8));
             String certPem = new String(readBytes(certFile), StandardCharsets.UTF_8);
@@ -184,7 +184,7 @@ public class AdbPairClient {
             if (theirInfo == null || theirInfo.length == 0 || theirInfo[0] != TYPE_ADB_DEVICE_GUID) {
                 return new Result(false, "配对失败：设备返回异常响应");
             }
-            // 设备已把内置公钥加入白名单；清除旧的端口缓存并记录已配对
+            // 设备已把本地公钥加入白名单；清除旧的端口缓存并记录已配对
             AdbShellController.markPaired();
             return new Result(true, "配对成功！现在可以直接控制手机");
         } catch (Throwable t) {

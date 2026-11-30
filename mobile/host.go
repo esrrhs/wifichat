@@ -43,10 +43,10 @@ func (d *hostDriver) Name() string {
 
 func (d *hostDriver) MaxSlots() int { return 1 }
 
-func (d *hostDriver) RecommendedDwell() time.Duration { return 900 * time.Millisecond }
+func (d *hostDriver) RecommendedDwell() time.Duration { return 850 * time.Millisecond }
 
 func (d *hostDriver) RecommendedScanInterval() time.Duration {
-	return 600 * time.Millisecond
+	return 550 * time.Millisecond
 }
 
 func (d *hostDriver) SetSSIDs(ctx context.Context, ssids []string) error {

@@ -8,6 +8,6 @@ class WifiChatApp : Application() {
     override fun onCreate() {
         super.onCreate()
         WdbContext.init(this)
-        AdbKeyStore.ensureAssets(this)
+        AdbKeyStore.ensureIdentity(this)
     }
 }
