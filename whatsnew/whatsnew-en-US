@@ -1,6 +1,3 @@
-WiFiChat 0.2.0:
-- 3-tab chat layout: Public open chat, Room (passphrase-isolated), and DM (X25519 E2EE)
-- Tap any sender's nickname in Public or Room chat to start an E2EE DM
-- Runtime custom nickname support (Settings → Nickname)
-- Added in-app Help guide and RX-only onboarding banner
-- Updated chat-bubble + Wi-Fi launcher icon and dark-mode contrast fixes
+WiFiChat 0.2.4:
+- Fix ANR / UI freeze on launch on real devices by moving Shizuku/Session startup and privilege checks off the main thread
+- Remove 256-thread full port scan fallback in wireless-debug port discovery when /proc/net/tcp is restricted

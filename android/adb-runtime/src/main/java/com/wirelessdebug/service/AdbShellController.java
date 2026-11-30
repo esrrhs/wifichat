@@ -251,8 +251,8 @@ public class AdbShellController {
         if (cached > 0) set.add(cached);
         int mdns = discoverMdns(ctx);
         if (mdns > 0) set.add(mdns);
-        // /proc 监听端口（含 IPv6 监听）始终纳入候选，避免 mDNS 不通导致漏扫
-        for (int p : scanLocalPorts()) set.add(p);
+        // /proc 监听端口（含 IPv6 监听）直接纳入候选（仅当 /proc 可读时，不触发 256 线程全端口扫描）
+        for (int p : procListenPorts()) set.add(p);
         return new ArrayList<>(set);
     }
 

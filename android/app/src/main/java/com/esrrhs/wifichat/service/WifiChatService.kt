@@ -89,6 +89,7 @@ class WifiChatService : Service() {
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var startJob: kotlinx.coroutines.Job? = null
     private val hostRef = AtomicReference<AndroidWifiHost?>(null)
     private val sessionRef = AtomicReference<Session?>(null)
     private val history by lazy { ChatHistoryStore(applicationContext) }
@@ -222,8 +223,11 @@ class WifiChatService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                scope.launch { stopLink() }
-                stopSelf()
+                startJob?.cancel()
+                scope.launch {
+                    stopLink()
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -232,7 +236,8 @@ class WifiChatService : Service() {
                 val stealth = intent.getBooleanExtra(EXTRA_STEALTH, false)
                 val rxOnly = intent.getBooleanExtra(EXTRA_RX_ONLY, false)
                 val prefix = intent.getStringExtra(EXTRA_PREFIX).orEmpty()
-                scope.launch {
+                startJob?.cancel()
+                startJob = scope.launch {
                     startLink(nick, key, stealth, rxOnly, prefix)
                 }
             }
@@ -261,67 +266,74 @@ class WifiChatService : Service() {
             // Prefer embedded ADB; fall back to external Shizuku if present.
             val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
             if (!adbReady) {
-                runCatching { ShizukuShell.ensureBound() }
+                withContext(Dispatchers.IO) {
+                    runCatching { ShizukuShell.ensureBound() }
+                }
             }
-            val host = AndroidWifiHost(this)
-            hostRef.set(host)
-            var rxOnly = rxOnlyIn
-            val backend = PrivilegeShell.backend()
-            if (!rxOnly && backend == PrivilegeShell.Backend.NONE) {
-                rxOnly = true
-                append(
-                    ChatLine(
-                        id = nextId(),
-                        kind = ChatLine.Kind.SYSTEM,
-                        text = "No privileged shell — RX-only. Open Settings → Activate SoftAP TX (wireless debugging pair), or authorize Shizuku.",
-                    ),
-                )
-            } else if (backend != PrivilegeShell.Backend.NONE) {
-                append(
-                    ChatLine(
-                        id = nextId(),
-                        kind = ChatLine.Kind.SYSTEM,
-                        text = when (backend) {
-                            PrivilegeShell.Backend.ADB -> "Embedded ADB shell ready — SoftAP TX + privileged scan enabled."
-                            PrivilegeShell.Backend.SHIZUKU -> "Shizuku shell ready — SoftAP TX + privileged scan enabled."
-                            PrivilegeShell.Backend.NONE -> ""
-                        },
-                    ),
-                )
+            val (host, _, rxOnly, _, idJson) = withContext(Dispatchers.Default) {
+                val h = AndroidWifiHost(this@WifiChatService)
+                hostRef.set(h)
+                val b = PrivilegeShell.backend()
+                var rx = rxOnlyIn
+                if (!rx && b == PrivilegeShell.Backend.NONE) {
+                    rx = true
+                    append(
+                        ChatLine(
+                            id = nextId(),
+                            kind = ChatLine.Kind.SYSTEM,
+                            text = "No privileged shell — RX-only. Open Settings → Activate SoftAP TX (wireless debugging pair), or authorize Shizuku.",
+                        ),
+                    )
+                } else if (b != PrivilegeShell.Backend.NONE) {
+                    append(
+                        ChatLine(
+                            id = nextId(),
+                            kind = ChatLine.Kind.SYSTEM,
+                            text = when (b) {
+                                PrivilegeShell.Backend.ADB -> "Embedded ADB shell ready — SoftAP TX + privileged scan enabled."
+                                PrivilegeShell.Backend.SHIZUKU -> "Shizuku shell ready — SoftAP TX + privileged scan enabled."
+                                PrivilegeShell.Backend.NONE -> ""
+                            },
+                        ),
+                    )
+                }
+
+                val downloadDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
+                val cfg = SessionConfig().also {
+                    it.setNick(nick)
+                    it.setKey(key)
+                    it.setStealth(stealth)
+                    it.setRXOnly(rx)
+                    it.setPrefix(prefix)
+                    it.setDownloadDir(downloadDir)
+                }
+
+                val s = Session(h, cfg, listener)
+                sessionRef.set(s)
+                s.start()
+                val id = JSONObject(s.identityJSON())
+                StartResult(h, b, rx, s, id)
             }
 
-            val downloadDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
-            val cfg = SessionConfig().also {
-                it.setNick(nick)
-                it.setKey(key)
-                it.setStealth(stealth)
-                it.setRXOnly(rxOnly)
-                it.setPrefix(prefix)
-                it.setDownloadDir(downloadDir)
-            }
-
-            val session = withContext(Dispatchers.Default) {
-                Session(host, cfg, listener)
-            }
-            sessionRef.set(session)
-            withContext(Dispatchers.Default) { session.start() }
-
-            val idJson = JSONObject(session.identityJSON())
             _state.value = _state.value.copy(
                 running = true,
                 identityNick = idJson.optString("nick"),
                 identityPeerId = idJson.optString("peerId"),
-                canTransmit = host.canTransmit() && !rxOnly,
+                canTransmit = withContext(Dispatchers.IO) { host.canTransmit() } && !rxOnly,
                 rxOnly = rxOnly,
                 stealth = stealth,
                 openChannel = key.isBlank(),
                 statusText = if (rxOnly) "Listening (RX-only)" else "On air",
             )
-            refreshStatus()
-            refreshPeers()
+            withContext(Dispatchers.Default) {
+                refreshStatus()
+                refreshPeers()
+            }
         } catch (t: Throwable) {
-            runCatching { sessionRef.getAndSet(null)?.stop() }
-            runCatching { hostRef.getAndSet(null)?.close() }
+            withContext(Dispatchers.Default) {
+                runCatching { sessionRef.getAndSet(null)?.stop() }
+                runCatching { hostRef.getAndSet(null)?.close() }
+            }
             _state.value = LinkState(statusText = "Start failed")
             append(
                 ChatLine(
@@ -332,6 +344,14 @@ class WifiChatService : Service() {
             )
         }
     }
+
+    private data class StartResult(
+        val host: AndroidWifiHost,
+        val backend: PrivilegeShell.Backend,
+        val rxOnly: Boolean,
+        val session: Session,
+        val idJson: JSONObject,
+    )
 
     private suspend fun stopLink() {
         withContext(Dispatchers.Default) {

@@ -9,6 +9,7 @@ import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.AdbActivator
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import com.esrrhs.wifichat.wifi.ShizukuShell
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -88,7 +89,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshPrivilege() {
-        _privilege.value = PrivilegeShell.backend()
+        viewModelScope.launch(Dispatchers.IO) {
+            _privilege.value = PrivilegeShell.backend()
+        }
     }
 
     fun ensureStarted() {
