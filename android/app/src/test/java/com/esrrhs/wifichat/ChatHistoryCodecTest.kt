@@ -16,7 +16,7 @@ class ChatHistoryCodecTest {
                 kind = "CHAT",
                 nick = "alice",
                 peerId = "abcd1234",
-                text = "hello",
+                text = "hello \"air\"\nnext",
                 direct = true,
                 micro = false,
                 openChannel = false,
