@@ -71,6 +71,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.res.stringResource
+import com.esrrhs.wifichat.R
+import com.esrrhs.wifichat.data.ChatPrefs
 import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import java.text.SimpleDateFormat
@@ -189,19 +193,23 @@ fun ChatScreen(
                 Tab(
                     selected = activeTab == ChatTab.PUBLIC,
                     onClick = { vm.selectTab(ChatTab.PUBLIC) },
-                    text = { Text("Public") },
+                    text = { Text(stringResource(R.string.tab_public)) },
                 )
                 Tab(
                     selected = activeTab == ChatTab.ROOM,
                     onClick = { vm.selectTab(ChatTab.ROOM) },
-                    text = { Text("Room") },
+                    text = { Text(stringResource(R.string.tab_room)) },
                 )
                 Tab(
                     selected = activeTab == ChatTab.DM,
                     onClick = { vm.selectTab(ChatTab.DM) },
                     text = {
                         Text(
-                            if (dmPeerNick != null) "DM · $dmPeerNick" else "DM",
+                            if (dmPeerNick != null) {
+                                stringResource(R.string.tab_dm_peer, dmPeerNick!!)
+                            } else {
+                                stringResource(R.string.tab_dm)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -271,13 +279,13 @@ fun ChatScreen(
                 enabled = canSendHere,
                 sending = link.sending,
                 placeholderText = when {
-                    link.sending -> "Transmitting over SSIDs…"
-                    !link.running -> "Tap Wi-Fi icon above to go on air"
-                    activeTab == ChatTab.ROOM && prefs.key.isBlank() -> "Enter a room passphrase above first"
-                    activeTab == ChatTab.DM && dmPeerId == null -> "Select a nearby user to start E2EE DM"
-                    activeTab == ChatTab.DM -> "E2EE message to $dmPeerNick…"
-                    activeTab == ChatTab.ROOM -> "Encrypted room message…"
-                    else -> "Message Public chat…"
+                    link.sending -> stringResource(R.string.composer_sending)
+                    !link.running -> stringResource(R.string.composer_offline)
+                    activeTab == ChatTab.ROOM && prefs.key.isBlank() -> stringResource(R.string.composer_need_room_key)
+                    activeTab == ChatTab.DM && dmPeerId == null -> stringResource(R.string.composer_need_dm_peer)
+                    activeTab == ChatTab.DM -> stringResource(R.string.composer_dm_to, dmPeerNick.orEmpty())
+                    activeTab == ChatTab.ROOM -> stringResource(R.string.composer_room_msg)
+                    else -> stringResource(R.string.composer_public_msg)
                 },
                 onDraft = vm::setDraft,
                 onSend = vm::sendDraft,
@@ -295,6 +303,7 @@ fun ChatScreen(
             stealth = prefs.stealth,
             rxOnly = prefs.rxOnly,
             prefix = prefs.prefix,
+            language = prefs.language,
             privilege = privilege,
             onDismiss = { showSettings = false },
             onSaveNick = { vm.applyNick(it) },
@@ -302,6 +311,7 @@ fun ChatScreen(
             onStealth = { vm.applyStealth(it) },
             onRxOnly = { vm.savePrefs { p -> p.copy(rxOnly = it) } },
             onPrefix = { vm.savePrefs { p -> p.copy(prefix = it) } },
+            onLanguage = { vm.applyLanguage(it) },
             onActivateAdb = {
                 showSettings = false
                 showAdbActivate = true
@@ -357,7 +367,7 @@ private fun TopBar(
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "WiFiChat",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.displayLarge.copy(
                     brush = Brush.linearGradient(
                         listOf(Color(0xFF3DDC97), Color(0xFF2BB0ED)),
@@ -366,18 +376,18 @@ private fun TopBar(
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = onPeers) {
-                Icon(Icons.Default.Groups, contentDescription = "Peers")
+                Icon(Icons.Default.Groups, contentDescription = stringResource(R.string.cd_peers))
             }
             IconButton(onClick = onHelp) {
-                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "Help")
+                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = stringResource(R.string.cd_help))
             }
             IconButton(onClick = onSettings) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.cd_settings))
             }
             IconButton(onClick = onToggle) {
                 Icon(
                     if (link.running) Icons.Default.PowerSettingsNew else Icons.Default.Wifi,
-                    contentDescription = "Toggle link",
+                    contentDescription = stringResource(R.string.cd_toggle_link),
                     tint = if (link.running) MaterialTheme.colorScheme.secondary
                     else MaterialTheme.colorScheme.primary,
                 )
@@ -415,31 +425,31 @@ private fun TopBar(
                         text = if (link.running) {
                             "${link.identityNick} · ${link.identityPeerId.ifEmpty { "----" }}"
                         } else {
-                            "Link offline"
+                            stringResource(R.string.status_link_offline)
                         },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val statusLabel = when (link.statusText) {
+                        "Listening (RX-only)" -> stringResource(R.string.status_listening_rx)
+                        "On air" -> stringResource(R.string.status_on_air)
+                        "Start failed" -> stringResource(R.string.status_start_failed)
+                        "Idle" -> stringResource(R.string.status_idle)
+                        else -> link.statusText
+                    }
+                    val statsText = if (link.running) {
+                        stringResource(R.string.status_peers_tx_rx, peerCount, link.txFrames, link.rxFrames)
+                    } else {
+                        ""
+                    }
+                    val backendText = when (privilege) {
+                        PrivilegeShell.Backend.ADB -> stringResource(R.string.backend_adb)
+                        PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.backend_shizuku)
+                        PrivilegeShell.Backend.NONE -> stringResource(R.string.backend_rx_only)
+                    }
                     Text(
-                        text = buildString {
-                            append(link.statusText)
-                            if (link.running) {
-                                append(" · peers ")
-                                append(peerCount)
-                                append(" · tx/rx ")
-                                append(link.txFrames)
-                                append('/')
-                                append(link.rxFrames)
-                            }
-                            append(
-                                when (privilege) {
-                                    PrivilegeShell.Backend.ADB -> " · ADB shell"
-                                    PrivilegeShell.Backend.SHIZUKU -> " · Shizuku"
-                                    PrivilegeShell.Backend.NONE -> " · RX-only"
-                                },
-                            )
-                        },
+                        text = "$statusLabel$statsText$backendText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -447,7 +457,7 @@ private fun TopBar(
                 }
                 if (link.running) {
                     IconButton(onClick = onRotate) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Rotate identity")
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_rotate_identity))
                     }
                 }
             }
@@ -481,7 +491,7 @@ private fun RoomKeyBar(
             OutlinedTextField(
                 value = inputKey,
                 onValueChange = { inputKey = it },
-                placeholder = { Text("Enter room passphrase") },
+                placeholder = { Text(stringResource(R.string.room_key_placeholder)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
@@ -489,7 +499,7 @@ private fun RoomKeyBar(
                 onClick = { onJoinRoom(inputKey.trim()) },
                 enabled = inputKey.isNotBlank(),
             ) {
-                Text("Join")
+                Text(stringResource(R.string.room_join))
             }
         }
     }
@@ -515,13 +525,13 @@ private fun DmHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "E2EE DM · ${dmPeerNick.orEmpty()} (${dmPeerId.take(4)})",
+                    text = stringResource(R.string.dm_header_peer, dmPeerNick.orEmpty(), dmPeerId.take(4)),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = onClearPeer) {
-                    Text("Switch")
+                    Text(stringResource(R.string.dm_switch))
                 }
             }
         } else if (peers.isNotEmpty()) {
@@ -532,7 +542,7 @@ private fun DmHeaderBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    "Tap a nearby peer to start E2EE DM:",
+                    stringResource(R.string.dm_tap_peer),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -555,7 +565,7 @@ private fun DmHeaderBar(
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                "SAS ${p.sas}",
+                                stringResource(R.string.dm_sas_label, p.sas),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
@@ -586,9 +596,9 @@ private fun TxOnboardingBanner(
         ) {
             Text(
                 text = if (hasNick) {
-                    "RX-only · Activate Wireless Debugging to send"
+                    stringResource(R.string.banner_rx_with_nick)
                 } else {
-                    "RX-only · Set nickname & activate TX to chat"
+                    stringResource(R.string.banner_rx_no_nick)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(0xFF7DD3FC),
@@ -596,11 +606,11 @@ private fun TxOnboardingBanner(
             )
             if (!hasNick) {
                 TextButton(onClick = onOpenSettings) {
-                    Text("Set Nick")
+                    Text(stringResource(R.string.btn_set_nick))
                 }
             }
             FilledTonalButton(onClick = onActivateTx) {
-                Text("Activate TX")
+                Text(stringResource(R.string.btn_activate_tx))
             }
         }
     }
@@ -628,16 +638,16 @@ private fun EmptyHint(
         Spacer(Modifier.height(12.dp))
         Text(
             text = when {
-                !running -> "Tap the Wi-Fi button to go on air"
-                tab == ChatTab.ROOM && !roomKeySet -> "Enter a room passphrase above to join"
-                tab == ChatTab.DM && !dmPeerSelected -> "Tap any user in Public / Room chat or Peers to start an E2EE DM"
-                else -> "Listening to nearby Wi-Fi SSIDs…"
+                !running -> stringResource(R.string.empty_tap_wifi)
+                tab == ChatTab.ROOM && !roomKeySet -> stringResource(R.string.empty_enter_room)
+                tab == ChatTab.DM && !dmPeerSelected -> stringResource(R.string.empty_select_dm)
+                else -> stringResource(R.string.empty_listening)
             },
             style = MaterialTheme.typography.bodyLarge,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Tap any sender's nickname to start a private E2EE DM.",
+            text = stringResource(R.string.empty_dm_tip),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -775,11 +785,11 @@ private fun Composer(
         ) {
             if (canRetry) {
                 IconButton(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry last file")
+                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_retry_file))
                 }
             }
             IconButton(onClick = onAttach, enabled = enabled) {
-                Icon(Icons.Default.AttachFile, contentDescription = "Send file")
+                Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.cd_send_file))
             }
             OutlinedTextField(
                 value = draft,
@@ -793,7 +803,7 @@ private fun Composer(
             )
             Spacer(Modifier.width(6.dp))
             IconButton(onClick = onSend, enabled = enabled && draft.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.cd_send))
             }
         }
     }
@@ -814,40 +824,36 @@ private fun HelpSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("How to use WiFiChat", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.help_title), style = MaterialTheme.typography.headlineMedium)
 
             HelpSection(
-                title = "1. Zero-Internet Air Chat",
-                body = "WiFiChat transmits encrypted text and files using 32-byte Wi-Fi hotspot names (SSIDs). No internet, SIM card, or router connection is required.",
+                title = stringResource(R.string.help_s1_title),
+                body = stringResource(R.string.help_s1_body),
             )
             HelpSection(
-                title = "2. Public, Room & DM Tabs",
-                body = "• Public: Open broadcast channel visible to all nearby WiFiChat users.\n" +
-                    "• Room: Enter a shared passphrase to chat in an Argon2id-isolated private room.\n" +
-                    "• DM: Tap any user's nickname in Public/Room chat (or in Peers) for X25519 end-to-end encrypted direct chat.",
+                title = stringResource(R.string.help_s2_title),
+                body = stringResource(R.string.help_s2_body),
             )
             HelpSection(
-                title = "3. Nickname & Sending (SoftAP TX)",
-                body = "Passive listening (RX-only) works out of the box. To send messages:\n" +
-                    "1) Set your nickname in Settings (otherwise an anonymous anon-xxxx alias is used).\n" +
-                    "2) Enable Developer options → Wireless debugging on your phone, then tap Activate SoftAP TX and pair once.",
+                title = stringResource(R.string.help_s3_title),
+                body = stringResource(R.string.help_s3_body),
             )
             HelpSection(
-                title = "4. Ephemeral Privacy",
-                body = "Chat encryption keys exist in RAM only. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC. The wireless-debugging transport identity is stored privately on this installation.",
+                title = stringResource(R.string.help_s4_title),
+                body = stringResource(R.string.help_s4_body),
             )
 
             FilledTonalButton(
                 onClick = onActivateTx,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Activate SoftAP TX (wireless debugging)")
+                Text(stringResource(R.string.btn_activate_softap))
             }
             Button(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Got it")
+                Text(stringResource(R.string.btn_got_it))
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -870,6 +876,7 @@ private fun SettingsSheet(
     stealth: Boolean,
     rxOnly: Boolean,
     prefix: String,
+    language: String,
     privilege: PrivilegeShell.Backend,
     onDismiss: () -> Unit,
     onSaveNick: (String) -> Unit,
@@ -877,6 +884,7 @@ private fun SettingsSheet(
     onStealth: (Boolean) -> Unit,
     onRxOnly: (Boolean) -> Unit,
     onPrefix: (String) -> Unit,
+    onLanguage: (String) -> Unit,
     onActivateAdb: () -> Unit,
     onRequestShizuku: () -> Unit,
 ) {
@@ -893,46 +901,66 @@ private fun SettingsSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Air settings", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
+
+            Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = language == ChatPrefs.LANG_SYSTEM,
+                    onClick = { onLanguage(ChatPrefs.LANG_SYSTEM) },
+                    label = { Text(stringResource(R.string.lang_system)) },
+                )
+                FilterChip(
+                    selected = language == ChatPrefs.LANG_ZH,
+                    onClick = { onLanguage(ChatPrefs.LANG_ZH) },
+                    label = { Text(stringResource(R.string.lang_zh)) },
+                )
+                FilterChip(
+                    selected = language == ChatPrefs.LANG_EN,
+                    onClick = { onLanguage(ChatPrefs.LANG_EN) },
+                    label = { Text(stringResource(R.string.lang_en)) },
+                )
+            }
+
             OutlinedTextField(
                 value = nick,
                 onValueChange = { nick = it },
-                label = { Text("Nickname (optional)") },
-                placeholder = { Text("Leave blank for anon-xxxx") },
+                label = { Text(stringResource(R.string.settings_nick_label)) },
+                placeholder = { Text(stringResource(R.string.settings_nick_hint)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             OutlinedTextField(
                 value = key,
                 onValueChange = { key = it },
-                label = { Text("Room passphrase") },
+                label = { Text(stringResource(R.string.settings_room_key_label)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             OutlinedTextField(
                 value = pref,
                 onValueChange = { pref = it },
-                label = { Text("SSID camouflage prefix") },
-                placeholder = { Text("e.g. CMCC-") },
+                label = { Text(stringResource(R.string.settings_prefix_label)) },
+                placeholder = { Text(stringResource(R.string.settings_prefix_hint)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Stealth idle", Modifier.weight(1f))
+                Text(stringResource(R.string.settings_stealth), Modifier.weight(1f))
                 Switch(checked = stealth, onCheckedChange = onStealth)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Force RX-only", Modifier.weight(1f))
+                Text(stringResource(R.string.settings_rx_only), Modifier.weight(1f))
                 Switch(checked = rxOnly, onCheckedChange = onRxOnly)
             }
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("SoftAP privilege")
+                Text(stringResource(R.string.settings_softap_privilege))
                 Text(
                     when (privilege) {
-                        PrivilegeShell.Backend.ADB -> "Embedded ADB shell connected"
-                        PrivilegeShell.Backend.SHIZUKU -> "External Shizuku authorized"
-                        PrivilegeShell.Backend.NONE -> "Not activated — TX disabled"
+                        PrivilegeShell.Backend.ADB -> stringResource(R.string.privilege_adb_connected)
+                        PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.privilege_shizuku_ready)
+                        PrivilegeShell.Backend.NONE -> stringResource(R.string.privilege_none)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -941,11 +969,11 @@ private fun SettingsSheet(
                     onClick = onActivateAdb,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Activate SoftAP TX (wireless debugging)")
+                    Text(stringResource(R.string.btn_activate_softap))
                 }
                 if (privilege != PrivilegeShell.Backend.SHIZUKU) {
                     TextButton(onClick = onRequestShizuku) {
-                        Text("Or authorize external Shizuku")
+                        Text(stringResource(R.string.btn_request_shizuku))
                     }
                 }
             }
@@ -958,7 +986,7 @@ private fun SettingsSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Save")
+                Text(stringResource(R.string.btn_save))
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -973,10 +1001,10 @@ private fun PeersDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nearby peers") },
+        title = { Text(stringResource(R.string.peers_title)) },
         text = {
             if (peers.isEmpty()) {
-                Text("No Hello beacons decoded yet. Wait for nearby nodes or disable stealth.")
+                Text(stringResource(R.string.peers_empty))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     peers.forEach { p ->
@@ -998,7 +1026,7 @@ private fun PeersDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.peers_close)) }
         },
     )
 }

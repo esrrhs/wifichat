@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.esrrhs.wifichat.data.ChatPrefs
+import com.esrrhs.wifichat.data.LocaleHelper
 import com.esrrhs.wifichat.data.UserPrefs
 import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.AdbActivator
@@ -260,6 +261,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun applyStealth(on: Boolean) {
         savePrefs { it.copy(stealth = on) }
         WifiChatService.instance?.setStealth(on)
+    }
+
+    fun applyLanguage(language: String) {
+        val norm = LocaleHelper.normalizeLanguage(language)
+        LocaleHelper.saveLanguage(getApplication(), norm)
+        savePrefs { it.copy(language = norm) }
     }
 
     private fun attachIfRunning() {

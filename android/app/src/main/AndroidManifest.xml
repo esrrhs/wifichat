@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.wifi" android:required="true" />
 
@@ -42,6 +43,10 @@
 
         <service
             android:name=".service.WifiChatService"
+            android:exported="false" />
+
+        <receiver
+            android:name=".wifi.PairNotificationReceiver"
             android:exported="false" />
     </application>
 </manifest>

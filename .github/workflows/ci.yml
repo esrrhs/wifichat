@@ -87,6 +87,20 @@ jobs:
           gomobile init
           bash android/scripts/build_mobile.sh
 
+      - name: Check Android localization parity and manifest wiring
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          en = {e.attrib['name']: (e.text or '').strip() for e in ET.parse('android/app/src/main/res/values/strings.xml').findall('string')}
+          zh = {e.attrib['name']: (e.text or '').strip() for e in ET.parse('android/app/src/main/res/values-zh-rCN/strings.xml').findall('string')}
+          assert set(en) == set(zh), f"Key mismatch: en-zh={set(en)-set(zh)}, zh-en={set(zh)-set(en)}"
+          assert all(en.values()) and all(zh.values()), "Empty string value found"
+          manifest = open('android/app/src/main/AndroidManifest.xml', encoding='utf-8').read()
+          assert 'POST_NOTIFICATIONS' in manifest, 'Missing POST_NOTIFICATIONS permission'
+          assert 'PairNotificationReceiver' in manifest, 'Missing PairNotificationReceiver'
+          print(f"Localization & manifest check passed ({len(en)} keys)")
+          PY
+
       - name: Run Android unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest assembleDebug --stacktrace

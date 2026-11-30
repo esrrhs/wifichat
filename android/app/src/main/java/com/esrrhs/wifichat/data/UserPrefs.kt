@@ -16,7 +16,14 @@ data class ChatPrefs(
     val stealth: Boolean = false,
     val rxOnly: Boolean = false,
     val prefix: String = "",
-)
+    val language: String = LANG_SYSTEM,
+) {
+    companion object {
+        const val LANG_SYSTEM = "system"
+        const val LANG_ZH = "zh"
+        const val LANG_EN = "en"
+    }
+}
 
 class UserPrefs(private val context: Context) {
     private val nickKey = stringPreferencesKey("nick")
@@ -24,6 +31,7 @@ class UserPrefs(private val context: Context) {
     private val stealthKey = booleanPreferencesKey("stealth")
     private val rxOnlyKey = booleanPreferencesKey("rx_only")
     private val prefixKey = stringPreferencesKey("prefix")
+    private val languageKey = stringPreferencesKey("language")
 
     val flow: Flow<ChatPrefs> = context.dataStore.data.map { p ->
         ChatPrefs(
@@ -32,6 +40,7 @@ class UserPrefs(private val context: Context) {
             stealth = p[stealthKey] ?: false,
             rxOnly = p[rxOnlyKey] ?: false,
             prefix = p[prefixKey].orEmpty(),
+            language = p[languageKey] ?: ChatPrefs.LANG_SYSTEM,
         )
     }
 
@@ -43,6 +52,7 @@ class UserPrefs(private val context: Context) {
                 stealth = prefs[stealthKey] ?: false,
                 rxOnly = prefs[rxOnlyKey] ?: false,
                 prefix = prefs[prefixKey].orEmpty(),
+                language = prefs[languageKey] ?: ChatPrefs.LANG_SYSTEM,
             )
             val next = transform(cur)
             prefs[nickKey] = next.nick
@@ -50,6 +60,7 @@ class UserPrefs(private val context: Context) {
             prefs[stealthKey] = next.stealth
             prefs[rxOnlyKey] = next.rxOnly
             prefs[prefixKey] = next.prefix
+            prefs[languageKey] = next.language
         }
     }
 }

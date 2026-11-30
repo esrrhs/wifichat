@@ -1,6 +1,7 @@
 package com.esrrhs.wifichat
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Color
@@ -13,8 +14,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.esrrhs.wifichat.data.LocaleHelper
 import com.esrrhs.wifichat.ui.ChatScreen
 import com.esrrhs.wifichat.ui.ChatViewModel
 import com.esrrhs.wifichat.ui.theme.WifiChatTheme
@@ -43,6 +51,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        val lang = LocaleHelper.getSavedLanguage(newBase)
+        super.attachBaseContext(LocaleHelper.localizedContext(newBase, lang))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -53,14 +66,23 @@ class MainActivity : ComponentActivity() {
             vm.loadDemoData()
         }
         setContent {
-            WifiChatTheme {
-                ChatScreen(
-                    vm = vm,
-                    onPickFile = {
-                        fileLauncher.launch(arrayOf("*/*"))
-                    },
-                    onRequestPermissions = { ensurePermissions() },
-                )
+            val prefs by vm.chatPrefs.collectAsStateWithLifecycle()
+            val localizedCtx = remember(prefs.language) {
+                LocaleHelper.localizedContext(this, prefs.language)
+            }
+            CompositionLocalProvider(
+                LocalContext provides localizedCtx,
+                LocalConfiguration provides localizedCtx.resources.configuration,
+            ) {
+                WifiChatTheme {
+                    ChatScreen(
+                        vm = vm,
+                        onPickFile = {
+                            fileLauncher.launch(arrayOf("*/*"))
+                        },
+                        onRequestPermissions = { ensurePermissions() },
+                    )
+                }
             }
         }
     }

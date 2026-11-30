@@ -4,4 +4,134 @@
     <string name="notification_channel">WiFiChat air link</string>
     <string name="notification_title">WiFiChat is on air</string>
     <string name="notification_text">Scanning / broadcasting via Wi-Fi SSIDs</string>
+
+    <!-- Tabs & TopBar -->
+    <string name="tab_public">Public</string>
+    <string name="tab_room">Room</string>
+    <string name="tab_dm">DM</string>
+    <string name="tab_dm_peer">DM · %1$s</string>
+    <string name="cd_peers">Peers</string>
+    <string name="cd_help">Help</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_toggle_link">Toggle link</string>
+    <string name="cd_rotate_identity">Rotate identity</string>
+    <string name="status_link_offline">Link offline</string>
+    <string name="status_idle">Idle</string>
+    <string name="status_listening_rx">Listening (RX-only)</string>
+    <string name="status_on_air">On air</string>
+    <string name="status_start_failed">Start failed</string>
+    <string name="status_peers_tx_rx"> · peers %1$d · tx/rx %2$d/%3$d</string>
+    <string name="backend_adb"> · ADB shell</string>
+    <string name="backend_shizuku"> · Shizuku</string>
+    <string name="backend_rx_only"> · RX-only</string>
+
+    <!-- Room & DM bars -->
+    <string name="room_key_placeholder">Enter room passphrase</string>
+    <string name="room_join">Join</string>
+    <string name="dm_header_peer">E2EE DM · %1$s (%2$s)</string>
+    <string name="dm_switch">Switch</string>
+    <string name="dm_tap_peer">Tap a nearby peer to start E2EE DM:</string>
+    <string name="dm_sas_label">SAS %1$s</string>
+
+    <!-- Onboarding & Empty hint -->
+    <string name="banner_rx_with_nick">RX-only · Activate Wireless Debugging to send</string>
+    <string name="banner_rx_no_nick">RX-only · Set nickname &amp; activate TX to chat</string>
+    <string name="btn_set_nick">Set Nick</string>
+    <string name="btn_activate_tx">Activate TX</string>
+    <string name="empty_tap_wifi">Tap the Wi-Fi button to go on air</string>
+    <string name="empty_enter_room">Enter a room passphrase above to join</string>
+    <string name="empty_select_dm">Tap any user in Public / Room chat or Peers to start an E2EE DM</string>
+    <string name="empty_listening">Listening to nearby Wi-Fi SSIDs…</string>
+    <string name="empty_dm_tip">Tap any sender\'s nickname to start a private E2EE DM.</string>
+
+    <!-- Composer -->
+    <string name="composer_sending">Transmitting over SSIDs…</string>
+    <string name="composer_offline">Tap Wi-Fi icon above to go on air</string>
+    <string name="composer_need_room_key">Enter a room passphrase above first</string>
+    <string name="composer_need_dm_peer">Select a nearby user to start E2EE DM</string>
+    <string name="composer_dm_to">E2EE message to %1$s…</string>
+    <string name="composer_room_msg">Encrypted room message…</string>
+    <string name="composer_public_msg">Message Public chat…</string>
+    <string name="cd_retry_file">Retry last file</string>
+    <string name="cd_send_file">Send file</string>
+    <string name="cd_send">Send</string>
+
+    <!-- Help sheet -->
+    <string name="help_title">How to use WiFiChat</string>
+    <string name="help_s1_title">1. Zero-Internet Air Chat</string>
+    <string name="help_s1_body">WiFiChat transmits encrypted text and files using 32-byte Wi-Fi hotspot names (SSIDs). No internet, SIM card, or router connection is required.</string>
+    <string name="help_s2_title">2. Public, Room &amp; DM Tabs</string>
+    <string name="help_s2_body">• Public: Open broadcast channel visible to all nearby WiFiChat users.\n• Room: Enter a shared passphrase to chat in an Argon2id-isolated private room.\n• DM: Tap any user\'s nickname in Public/Room chat (or in Peers) for X25519 end-to-end encrypted direct chat.</string>
+    <string name="help_s3_title">3. Nickname &amp; Sending (SoftAP TX)</string>
+    <string name="help_s3_body">Passive listening (RX-only) works out of the box. To send messages:\n1) Set your nickname in Settings (otherwise an anonymous anon-xxxx alias is used).\n2) Enable Developer options → Wireless debugging on your phone, then tap Activate SoftAP TX and pair once.</string>
+    <string name="help_s4_title">4. Ephemeral Privacy</string>
+    <string name="help_s4_body">Chat encryption keys exist in RAM only. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC. The wireless-debugging transport identity is stored privately on this installation.</string>
+    <string name="btn_activate_softap">Activate SoftAP TX (wireless debugging)</string>
+    <string name="btn_got_it">Got it</string>
+
+    <!-- Settings sheet -->
+    <string name="settings_title">Air settings</string>
+    <string name="settings_language">Language</string>
+    <string name="lang_system">System</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="settings_nick_label">Nickname (optional)</string>
+    <string name="settings_nick_hint">Leave blank for anon-xxxx</string>
+    <string name="settings_room_key_label">Room passphrase</string>
+    <string name="settings_prefix_label">SSID camouflage prefix</string>
+    <string name="settings_prefix_hint">e.g. CMCC-</string>
+    <string name="settings_stealth">Stealth idle</string>
+    <string name="settings_rx_only">Force RX-only</string>
+    <string name="settings_softap_privilege">SoftAP privilege</string>
+    <string name="privilege_adb_connected">Embedded ADB shell connected</string>
+    <string name="privilege_shizuku_ready">External Shizuku authorized</string>
+    <string name="privilege_none">Not activated — TX disabled</string>
+    <string name="btn_request_shizuku">Or authorize external Shizuku</string>
+    <string name="btn_save">Save</string>
+
+    <!-- Peers dialog -->
+    <string name="peers_title">Nearby peers</string>
+    <string name="peers_empty">No Hello beacons decoded yet. Wait for nearby nodes or disable stealth.</string>
+    <string name="peers_close">Close</string>
+
+    <!-- ADB activation & Notification pairing -->
+    <string name="adb_title">Activate SoftAP TX</string>
+    <string name="adb_desc">Android blocks normal apps from renaming the hotspot. WiFiChat embeds an ADB runtime: pair once with Wireless debugging (developer options). No separate Shizuku install required.</string>
+    <string name="adb_status_prefix">Status: </string>
+    <string name="adb_status_ready">Embedded ADB shell ready</string>
+    <string name="adb_status_shizuku">External Shizuku ready</string>
+    <string name="adb_status_none">Not activated</string>
+    <string name="adb_status_paired_before"> · paired before</string>
+    <string name="adb_status_key_rejected"> · key rejected (re-pair)</string>
+    <string name="adb_dev_off_title">Developer options is turned off</string>
+    <string name="adb_dev_off_body">Please enable Developer options first (Settings → About phone → tap Build number 7 times), then turn on Wireless debugging.</string>
+    <string name="adb_open_dev_settings">Open Settings to enable Developer options</string>
+    <string name="adb_btn_notif_pair">1. Show pairing notification &amp; open Wireless debugging</string>
+    <string name="adb_notif_pair_tip">In Wireless debugging, tap “Pair device with pairing code”, then pull down the notification shade and enter only the 6-digit code — no need to switch back and lose the code.</string>
+    <string name="adb_manual_tip">Or enter the 6-digit pairing code directly below (port is auto-discovered):</string>
+    <string name="adb_code_label">6-digit pairing code</string>
+    <string name="adb_btn_pair">2. Pair &amp; connect shell</string>
+    <string name="adb_working">Working…</string>
+    <string name="adb_pairing">Pairing…</string>
+    <string name="adb_reconnecting">Reconnecting…</string>
+    <string name="adb_btn_reconnect">Reconnect (already paired this boot)</string>
+    <string name="adb_reconnect_ok">Shell reconnected</string>
+    <string name="adb_reconnect_fail">Reconnect failed — keep Wireless debugging ON</string>
+    <string name="adb_pair_failed">Pair failed</string>
+
+    <!-- Notification pairing -->
+    <string name="pair_notif_channel">Wireless debugging pairing</string>
+    <string name="pair_notif_title">WiFiChat wireless debugging pairing</string>
+    <string name="pair_notif_body">Open Wireless debugging → “Pair device with pairing code”, then enter the 6-digit code here.</string>
+    <string name="pair_notif_action">Enter pairing code</string>
+    <string name="pair_notif_input_hint">6-digit pairing code</string>
+    <string name="pair_notif_cancel">Cancel</string>
+    <string name="pair_notif_pairing">Discovering port &amp; pairing…</string>
+    <string name="pair_notif_invalid_code">Please enter a 6-digit pairing code.</string>
+    <string name="pair_notif_success_title">Pairing succeeded</string>
+    <string name="pair_notif_failed_title">Pairing failed</string>
+    <string name="pair_err_invalid_code">Please enter a 6-digit pairing code</string>
+    <string name="pair_err_no_port">Pairing service not found — keep the “Pair device with pairing code” dialog open</string>
+    <string name="pair_ok_pending">Paired, but shell connect pending — keep Wireless debugging ON</string>
+    <string name="pair_ok_ready">Paired and shell ready</string>
 </resources>
