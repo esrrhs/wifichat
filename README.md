@@ -7,7 +7,8 @@
 [![Last Commit](https://img.shields.io/github/last-commit/esrrhs/wifichat)](https://github.com/esrrhs/wifichat/commits/master)
 [![GitHub Stars](https://img.shields.io/github/stars/esrrhs/wifichat?style=flat)](https://github.com/esrrhs/wifichat/stargazers)
 
-[English](README.md) | [中文](README_zh.md)
+> **Disclaimer.** This project is intended only for network protocol research, wireless/beacon protocol research and offline communication testing, and diagnostics in environments you are authorized to operate. Do not use it in any way that violates local laws or regulations or accesses networks without authorization. The authors accept no liability for misuse.
+
 
 **WiFiChat** is an anonymous, zero-association nearby communication tool that transmits **encrypted text messages** and **binary files** purely by modulating **32-byte Wi-Fi hotspot names (SSIDs)** and scanning nearby 802.11 beacons.
 
