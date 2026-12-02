@@ -1,6 +1,7 @@
 package com.esrrhs.wifichat.data
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
 import java.util.Locale
@@ -43,6 +44,22 @@ object LocaleHelper {
         val config = Configuration(base.resources.configuration)
         config.setLocale(locale)
         config.setLayoutDirection(locale)
-        return base.createConfigurationContext(config)
+        val localized = base.createConfigurationContext(config)
+        // Keep the original Context in the wrapper chain. Compose / androidx.activity
+        // resolve LocalActivityResultRegistryOwner by unwrapping LocalContext, and a bare
+        // ConfigurationContext has no base context, which made rememberLauncherForActivityResult
+        // throw "No ActivityResultRegistryOwner was provided via LocalActivityResultRegistryOwner".
+        return if (base is ContextWrapper) {
+            LocalizedContextWrapper(base, localized.resources)
+        } else {
+            localized
+        }
+    }
+
+    private class LocalizedContextWrapper(
+        base: Context,
+        private val localizedResources: Resources,
+    ) : ContextWrapper(base) {
+        override fun getResources(): Resources = localizedResources
     }
 }

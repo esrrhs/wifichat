@@ -8,3 +8,6 @@ android/build/
 android/local.properties
 android/app/libs/*.aar
 android/app/libs/*.jar
+
+# local agent workspace data (memory, scratch files)
+.workbuddy/

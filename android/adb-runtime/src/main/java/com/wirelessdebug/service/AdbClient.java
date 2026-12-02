@@ -44,12 +44,22 @@ public class AdbClient {
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
     };
 
+    /** 每条 shell 命令一个自增流 id，用于区分复用连接上的残留包。 */
+    private static final java.util.concurrent.atomic.AtomicInteger SHELL_STREAM_ID =
+            new java.util.concurrent.atomic.AtomicInteger(1);
+
     private Socket socket;
     private DataInputStream in;
     private OutputStream out;
 
     /** 是否使用 TLS（Android 11+ 无线调试必须；走 STLS 升级流程）。 */
     public boolean tls = false;
+
+    /** 端口探测阶段的超时：候选端口里大多是无关服务，必须快速失败。握手成功后再放宽。 */
+    public int connectTimeoutMs = 3000;
+    public int handshakeTimeoutMs = 3000;
+    /** 握手完成后的读写超时。 */
+    public int ioTimeoutMs = 30000;
 
     /** TLS 客户端证书：私钥（PKCS#8 PEM）+ 官方格式证书（PEM）。 */
     private PrivateKey clientKey;
@@ -77,8 +87,8 @@ public class AdbClient {
             byte[] cnxnPayload = ("host::features=shell_v2,cmd,stat_v2,ls_v2,fixed_push_mkdir,apex,abb,"
                     + "fixed_push_symlink_timestamp,abb_exec,split_bulk,ls_v2,apex").getBytes(StandardCharsets.UTF_8);
             socket = new Socket();
-            socket.connect(new InetSocketAddress(host, port), 3000);
-            socket.setSoTimeout(30000);
+            socket.connect(new InetSocketAddress(host, port), connectTimeoutMs);
+            socket.setSoTimeout(handshakeTimeoutMs);
             if (tls) {
                 // 1) 明文 CNXN 触发 STLS
                 in = new DataInputStream(socket.getInputStream());
@@ -104,7 +114,7 @@ public class AdbClient {
             if (tls) {
                 while (true) {
                     Packet p = readPacket();
-                    if ("CNXN".equals(p.command)) return true;
+                    if ("CNXN".equals(p.command)) return handshakeDone();
                     if ("AUTH".equals(p.command)) return authLoop(key, p);
                 }
             }
@@ -114,14 +124,14 @@ public class AdbClient {
             writePacket("CNXN", 0x01000001, 0x00100000, cnxnPayload);
             while (true) {
                 Packet p = readPacket();
-                if ("CNXN".equals(p.command)) return true;
+                if ("CNXN".equals(p.command)) return handshakeDone();
                 if ("AUTH".equals(p.command)) return authLoop(key, p);
                 if ("STLS".equals(p.command)) {
                     writePacket("STLS", p.arg0, 0, null);
                     upgradeTls(host, port);
                     while (true) {
                         Packet p2 = readPacket();
-                        if ("CNXN".equals(p2.command)) return true;
+                        if ("CNXN".equals(p2.command)) return handshakeDone();
                         if ("AUTH".equals(p2.command)) return authLoop(key, p2);
                     }
                 }
@@ -130,6 +140,12 @@ public class AdbClient {
             close();
             throw e;
         }
+    }
+
+    /** 握手成功：把读超时放宽到正常值。 */
+    private boolean handshakeDone() {
+        try { socket.setSoTimeout(ioTimeoutMs); } catch (Throwable ignored) {}
+        return true;
     }
 
     /** 同一 socket 上升级 TLS（带本地客户端证书），用于无线调试 STLS 连接端口。 */
@@ -142,7 +158,7 @@ public class AdbClient {
         }}, new SecureRandom());
         SSLSocket tlsSock = (SSLSocket) sc.getSocketFactory().createSocket(socket, host, port, true);
         tlsSock.setUseClientMode(true);
-        tlsSock.setSoTimeout(30000);
+        tlsSock.setSoTimeout(handshakeTimeoutMs);
         tlsSock.startHandshake();
         in = new DataInputStream(tlsSock.getInputStream());
         out = tlsSock.getOutputStream();
@@ -154,7 +170,7 @@ public class AdbClient {
         Packet p = first;
         int authTries = 0;
         while (authTries++ < 4) {
-            if (p.command.equals("CNXN")) return true;
+            if (p.command.equals("CNXN")) return handshakeDone();
             if (p.command.equals("AUTH")) {
                 if (p.arg0 == AUTH_TOKEN && p.data != null && p.data.length > 0) {
                     // 官方 adb 客户端签名：RSA_sign(NID_sha1, token)，即对
@@ -245,25 +261,32 @@ public class AdbClient {
     }
 
     /** 执行 shell 命令，返回合并输出（连接保持，可复用）。 */
+    /**
+     * 单条 shell 命令。旧式 "shell:" 服务只回 stdout，所以命令外层强制 `2>&1` 合并 stderr；
+     * 每条命令用独立 local id，只接受属于本次流的 OKAY/WRTE/CLSE —— 否则复用连接时会读到
+     * 上一条命令的残留包，把失败当成「空输出的成功」（实测 cmd wifi start-softap 就是这样）。
+     */
     public String shell(String cmd) throws Exception {
-        writePacket("OPEN", 1, 0, ("shell:" + cmd).getBytes(StandardCharsets.UTF_8));
-        long localId = 0, remoteId = 0;
+        final int localId = SHELL_STREAM_ID.incrementAndGet();
+        // 旧式 "shell:" 服务只回 stdout：cmd/am 这类把异常写 stderr 的工具会变成「静默成功」，
+        // 调用方无法判断失败（实测 cmd wifi start-softap 被拒后返回空串）。这里强制合并 stderr。
+        String wrapped = "(" + cmd + ") 2>&1";
+        writePacket("OPEN", localId, 0, ("shell:" + wrapped).getBytes(StandardCharsets.UTF_8));
         StringBuilder sb = new StringBuilder();
         boolean closed = false;
         int guard = 0;
-        while (!closed && guard++ < 2000) {
+        while (!closed && guard++ < 4000) {
             Packet p = readPacket();
-            if (p.command.equals("OKAY")) {
-                if (localId == 0) { localId = p.arg1; remoteId = p.arg0; }
-            } else if (p.command.equals("WRTE")) {
-                // 只接收属于当前 shell 流的数据，避免上一条命令残留输出混入
-                if (localId != 0 && p.arg1 == localId && p.data != null) {
-                    sb.append(new String(p.data, StandardCharsets.UTF_8));
+            if ("OKAY".equals(p.command)) {
+                if (p.arg1 == localId) continue; // 本流已确认
+                continue;
+            } else if ("WRTE".equals(p.command)) {
+                if (p.arg1 == localId) {
+                    if (p.data != null) sb.append(new String(p.data, StandardCharsets.UTF_8));
+                    writePacket("OKAY", p.arg1, p.arg0, null);
                 }
-                writePacket("OKAY", p.arg1, p.arg0, null);
-            } else if (p.command.equals("CLSE")) {
-                closed = true;
-                break;
+            } else if ("CLSE".equals(p.command)) {
+                if (p.arg1 == localId) closed = true;
             }
         }
         return sb.toString();

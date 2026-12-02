@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
-import wifichat.wifichat.Host
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -24,7 +23,7 @@ data class ScanBeacon(
  */
 class AndroidWifiHost(
     context: Context,
-) : Host {
+) : LinkHost {
     private val appContext = context.applicationContext
     private val wifiManager =
         appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -32,36 +31,63 @@ class AndroidWifiHost(
     private val softApPass = "wc" + Random.nextBytes(5).joinToString("") { "%02x".format(it) }
     private val softApUp = AtomicBoolean(false)
     private var lastSsid: String = ""
+    /** 一旦发现 shell 被系统拒绝执行 softap 命令，后续帧直接走 LocalOnlyHotspot。 */
+    @Volatile private var shellSoftApAllowed = true
 
-    fun canTransmit(): Boolean = PrivilegeShell.isReady()
+    override fun canTransmit(): Boolean = PrivilegeShell.isReady() || LocalOnlyAp.isSupported()
 
     override fun setSSID(ssid: String?) {
         val value = ssid.orEmpty()
         if (value.isEmpty()) {
-            if (softApUp.get() && PrivilegeShell.isReady()) {
-                PrivilegeShell.exec(WifiShellUserService.argsStopSoftAp())
-                softApUp.set(false)
-            }
+            stopAp()
             lastSsid = ""
             return
-        }
-        if (!PrivilegeShell.ensureReady()) {
-            throw IllegalStateException(
-                "SoftAP TX needs embedded wireless-debug pairing (or Shizuku). Open Settings → Activate.",
-            )
         }
         if (value == lastSsid && softApUp.get()) {
             return
         }
-        PrivilegeShell.exec(WifiShellUserService.argsStopSoftAp())
-        val out = PrivilegeShell.exec(WifiShellUserService.argsForSoftAp(value, softApPass))
-        if (out.startsWith("ERR")) {
-            throw IllegalStateException("start-softap failed: $out")
+        if (shellSoftApAllowed && PrivilegeShell.ensureReady()) {
+            val out = PrivilegeShell.exec(WifiShellUserService.argsForSoftAp(value, softApPass))
+            if (!out.startsWith("ERR")) {
+                softApUp.set(true)
+                lastSsid = value
+                Log.d(TAG, "SoftAP SSID updated via ${PrivilegeShell.backend()}")
+                return
+            }
+            if (isSoftApDenied(out)) {
+                // Android 17: uid 2000 无权执行 start-softap（宿主 adb shell 同样被拒）
+                shellSoftApAllowed = false
+                Log.w(TAG, "shell softap denied, falling back to LocalOnlyHotspot: ${out.take(120)}")
+            } else if (!LocalOnlyAp.isSupported()) {
+                throw IllegalStateException("start-softap failed: $out")
+            }
         }
-        softApUp.set(true)
-        lastSsid = value
-        Log.d(TAG, "SoftAP SSID updated (${value.length} bytes) via ${PrivilegeShell.backend()}")
+        if (LocalOnlyAp.isSupported()) {
+            LocalOnlyAp.publish(appContext, value)
+            softApUp.set(true)
+            lastSsid = value
+            Log.d(TAG, "SoftAP SSID queued via LocalOnlyHotspot (${value.toByteArray().size} bytes)")
+            return
+        }
+        throw IllegalStateException(
+            "SoftAP TX needs embedded wireless-debug pairing (or Shizuku). Open Settings → Activate.",
+        )
     }
+
+    private fun isSoftApDenied(out: String): Boolean =
+        out.contains("does not have access", ignoreCase = true) ||
+            out.contains("SecurityException", ignoreCase = true)
+
+    private fun stopAp() {
+        if (softApUp.get()) {
+            if (shellSoftApAllowed && PrivilegeShell.isReady()) {
+                PrivilegeShell.exec(WifiShellUserService.argsStopSoftAp())
+            }
+            LocalOnlyAp.stop()
+            softApUp.set(false)
+        }
+    }
+
 
     override fun scanJSON(): String {
         if (PrivilegeShell.ensureReady()) {
@@ -76,14 +102,22 @@ class AndroidWifiHost(
     }
 
     override fun rotateMAC() {
-        if (PrivilegeShell.isReady() && softApUp.get()) {
+        if (!softApUp.get()) return
+        if (!shellSoftApAllowed) {
+            // LocalOnlyHotspot 的 BSSID 由系统分配，下一次 publish 会重新起热点，天然换 MAC
+            LocalOnlyAp.stop()
+            softApUp.set(false)
+            lastSsid = ""
+            return
+        }
+        if (PrivilegeShell.isReady()) {
             PrivilegeShell.exec(WifiShellUserService.argsStopSoftAp())
             softApUp.set(false)
             lastSsid = ""
         }
     }
 
-    fun close() {
+    override fun close() {
         runCatching { setSSID("") }
             .onFailure { Log.w(TAG, "SoftAP cleanup failed", it) }
     }

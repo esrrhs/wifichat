@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -167,7 +168,10 @@ fun ChatScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                // Edge-to-edge on Android 15+ ignores adjustResize, so the composer would sit
+                // under the keyboard: the IME inset has to be consumed explicitly.
+                .imePadding(),
         ) {
             TopBar(
                 link = link,
@@ -262,7 +266,7 @@ fun ChatScreen(
                 }
             }
 
-            if (!privilegeReady || link.rxOnly) {
+            if (!link.canTransmit) {
                 TxOnboardingBanner(
                     hasNick = prefs.nick.isNotBlank(),
                     onOpenSettings = { showSettings = true },
@@ -305,6 +309,7 @@ fun ChatScreen(
             prefix = prefs.prefix,
             language = prefs.language,
             privilege = privilege,
+            canTransmit = link.canTransmit,
             onDismiss = { showSettings = false },
             onSaveNick = { vm.applyNick(it) },
             onSaveKey = { vm.applyKey(it) },
@@ -443,10 +448,13 @@ private fun TopBar(
                     } else {
                         ""
                     }
-                    val backendText = when (privilege) {
-                        PrivilegeShell.Backend.ADB -> stringResource(R.string.backend_adb)
-                        PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.backend_shizuku)
-                        PrivilegeShell.Backend.NONE -> stringResource(R.string.backend_rx_only)
+                    val backendText = when {
+                        // Wi-Fi Aware needs no shell at all — don't label it RX-only just because
+                        // ADB/Shizuku are idle.
+                        privilege == PrivilegeShell.Backend.ADB -> stringResource(R.string.backend_adb)
+                        privilege == PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.backend_shizuku)
+                        link.canTransmit -> stringResource(R.string.backend_aware)
+                        else -> stringResource(R.string.backend_rx_only)
                     }
                     Text(
                         text = "$statusLabel$statsText$backendText",
@@ -878,6 +886,7 @@ private fun SettingsSheet(
     prefix: String,
     language: String,
     privilege: PrivilegeShell.Backend,
+    canTransmit: Boolean,
     onDismiss: () -> Unit,
     onSaveNick: (String) -> Unit,
     onSaveKey: (String) -> Unit,
@@ -954,26 +963,39 @@ private fun SettingsSheet(
                 Switch(checked = rxOnly, onCheckedChange = onRxOnly)
             }
             HorizontalDivider()
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.settings_softap_privilege))
-                Text(
-                    when (privilege) {
-                        PrivilegeShell.Backend.ADB -> stringResource(R.string.privilege_adb_connected)
-                        PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.privilege_shizuku_ready)
-                        PrivilegeShell.Backend.NONE -> stringResource(R.string.privilege_none)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FilledTonalButton(
-                    onClick = onActivateAdb,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.btn_activate_softap))
+            if (canTransmit && privilege == PrivilegeShell.Backend.NONE) {
+                // Wi-Fi Aware carries the frames, so there is nothing to activate: no
+                // developer options, no wireless debugging, no pairing, no root.
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.settings_link_channel))
+                    Text(
+                        stringResource(R.string.settings_link_aware),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                if (privilege != PrivilegeShell.Backend.SHIZUKU) {
-                    TextButton(onClick = onRequestShizuku) {
-                        Text(stringResource(R.string.btn_request_shizuku))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.settings_softap_privilege))
+                    Text(
+                        when (privilege) {
+                            PrivilegeShell.Backend.ADB -> stringResource(R.string.privilege_adb_connected)
+                            PrivilegeShell.Backend.SHIZUKU -> stringResource(R.string.privilege_shizuku_ready)
+                            PrivilegeShell.Backend.NONE -> stringResource(R.string.privilege_none)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = onActivateAdb,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.btn_activate_softap))
+                    }
+                    if (privilege != PrivilegeShell.Backend.SHIZUKU) {
+                        TextButton(onClick = onRequestShizuku) {
+                            Text(stringResource(R.string.btn_request_shizuku))
+                        }
                     }
                 }
             }

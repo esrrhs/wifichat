@@ -13,6 +13,11 @@ const (
 	// MaxSSIDBytes is the IEEE 802.11 maximum SSID length in octets.
 	MaxSSIDBytes = 32
 
+	// MaxFrameLen is the largest frame a non-SSID carrier may relay: the Wi-Fi
+	// Aware (NAN) service-specific-info limit. Transports that are bound to a real
+	// 802.11 SSID must stay at MaxSSIDBytes.
+	MaxFrameLen = 255
+
 	// MinRawCapacity is the minimum raw byte capacity needed per SSID frame
 	// (4-byte SIV MAC + 10-byte Ack/Header minimum).
 	MinRawCapacity = 14
@@ -63,10 +68,14 @@ func init() {
 	}
 }
 
-// Codec maps fixed-size raw binary frames to/from 32-byte Wi-Fi SSIDs.
+// Codec maps fixed-size raw binary frames to/from a fixed-length text frame.
+// The carrier length is normally 32 bytes (an 802.11 SSID) but may be raised to
+// MaxFrameLen for carriers with a larger payload such as Wi-Fi Aware's
+// service-specific info.
 type Codec struct {
 	mode     Mode
 	prefix   string
+	frameLen int
 	availLen int
 	rawBytes int
 }
@@ -74,8 +83,22 @@ type Codec struct {
 // NewCodec creates an SSID frame codec for the given encoding mode and
 // optional visible camouflage prefix (e.g. "", "CMCC-", "TP-LINK_").
 func NewCodec(mode Mode, prefix string) (*Codec, error) {
+	return NewCodecSized(mode, prefix, MaxSSIDBytes)
+}
+
+// NewCodecSized is NewCodec with an explicit carrier frame length (in carrier
+// bytes/chars). Pass MaxFrameLen (255) for Wi-Fi Aware service info, whose
+// payload is not an SSID and therefore not limited to 32 octets. Both ends of
+// a session must agree on the value.
+func NewCodecSized(mode Mode, prefix string, frameLen int) (*Codec, error) {
 	if mode == "" {
 		mode = ModeASCII91
+	}
+	if frameLen <= 0 {
+		frameLen = MaxSSIDBytes
+	}
+	if frameLen > MaxFrameLen {
+		return nil, fmt.Errorf("%w: frame length %d exceeds %d", ErrInvalidMode, frameLen, MaxFrameLen)
 	}
 	for i := 0; i < len(prefix); i++ {
 		c := prefix[i]
@@ -83,10 +106,10 @@ func NewCodec(mode Mode, prefix string) (*Codec, error) {
 			return nil, ErrBadPrefix
 		}
 	}
-	if len(prefix) >= MaxSSIDBytes {
+	if len(prefix) >= frameLen {
 		return nil, ErrPrefixTooLong
 	}
-	avail := MaxSSIDBytes - len(prefix)
+	avail := frameLen - len(prefix)
 	var rawBytes int
 	switch mode {
 	case ModeASCII91:
@@ -103,6 +126,7 @@ func NewCodec(mode Mode, prefix string) (*Codec, error) {
 	return &Codec{
 		mode:     mode,
 		prefix:   prefix,
+		frameLen: frameLen,
 		availLen: avail,
 		rawBytes: rawBytes,
 	}, nil
@@ -128,28 +152,29 @@ func computeBase91Capacity(availChars int) int {
 func (c *Codec) Mode() Mode      { return c.mode }
 func (c *Codec) Prefix() string  { return c.prefix }
 func (c *Codec) RawBytes() int   { return c.rawBytes }
-func (c *Codec) SSIDLength() int { return MaxSSIDBytes }
+func (c *Codec) SSIDLength() int { return c.frameLen }
 
-// Encode converts a raw frame of length c.RawBytes() into a 32-byte SSID.
+// Encode converts a raw frame of length c.RawBytes() into the carrier frame.
 func (c *Codec) Encode(raw []byte) (string, error) {
 	if len(raw) != c.rawBytes {
 		return "", fmt.Errorf("%w: got %d bytes, want %d", ErrWrongLength, len(raw), c.rawBytes)
 	}
 	if c.mode == ModeRaw32 {
-		var out [MaxSSIDBytes]byte
-		n := copy(out[:], c.prefix)
+		out := make([]byte, c.frameLen)
+		n := copy(out, c.prefix)
 		copy(out[n:], raw)
-		return string(out[:]), nil
+		return string(out), nil
 	}
 
 	// Fixed-width big-endian base-91 conversion without heap allocations.
-	var work [MaxSSIDBytes]byte
+	var work [MaxFrameLen]byte
 	copy(work[:c.rawBytes], raw)
 
-	var out [MaxSSIDBytes]byte
-	copy(out[:len(c.prefix)], c.prefix)
+	var buf [MaxFrameLen]byte
+	out := buf[:c.frameLen]
+	copy(out, c.prefix)
 
-	for pos := MaxSSIDBytes - 1; pos >= len(c.prefix); pos-- {
+	for pos := c.frameLen - 1; pos >= len(c.prefix); pos-- {
 		rem := 0
 		for i := 0; i < c.rawBytes; i++ {
 			cur := (rem << 8) | int(work[i])
@@ -158,12 +183,12 @@ func (c *Codec) Encode(raw []byte) (string, error) {
 		}
 		out[pos] = alphabet91[rem]
 	}
-	return string(out[:]), nil
+	return string(out), nil
 }
 
-// Decode parses a 32-byte SSID back into a c.RawBytes()-byte raw frame.
+// Decode parses a carrier frame back into a c.RawBytes()-byte raw frame.
 func (c *Codec) Decode(s string) ([]byte, error) {
-	if len(s) != MaxSSIDBytes {
+	if len(s) != c.frameLen {
 		return nil, ErrInvalidSSID
 	}
 	if len(c.prefix) > 0 && !strings.HasPrefix(s, c.prefix) {
@@ -176,7 +201,7 @@ func (c *Codec) Decode(s string) ([]byte, error) {
 		return out, nil
 	}
 
-	var acc [MaxSSIDBytes]byte
+	var acc [MaxFrameLen]byte
 	for i := 0; i < len(payload); i++ {
 		d := decode91[payload[i]]
 		if d < 0 {

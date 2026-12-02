@@ -31,8 +31,13 @@ class PairNotificationReceiver : BroadcastReceiver() {
                     )
                     return
                 }
-                val pending = goAsync()
                 val appContext = context.applicationContext
+                // The pairing sheet is fullscreen, so this app is in the background while the code is
+                // submitted. A plain coroutine lets the system freeze the process mid-pairing
+                // ("ActivityManager: freezing <pid>"), which silently aborts the attempt. Holding the
+                // broadcast pending keeps the process at foreground priority; the work is budgeted to
+                // finish well inside the 10s broadcast ANR window (scan ~3s + ports <=5s).
+                val pending = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                     try {
                         PairNotificationHelper.showStatusNotification(
@@ -56,7 +61,7 @@ class PairNotificationReceiver : BroadcastReceiver() {
                             )
                         }
                     } finally {
-                        pending.finish()
+                        runCatching { pending.finish() }
                     }
                 }
             }

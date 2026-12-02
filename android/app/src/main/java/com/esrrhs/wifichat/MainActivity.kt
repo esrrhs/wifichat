@@ -90,6 +90,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshPrivilege()
+        // Recovers the link when the service start was rejected while we were backgrounded
+        // (locked screen / cold start behind the keyguard) or after the service was reaped.
+        vm.ensureStarted()
     }
 
     private fun ensurePermissions() {

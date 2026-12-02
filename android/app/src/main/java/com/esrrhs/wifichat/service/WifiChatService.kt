@@ -17,6 +17,8 @@ import com.esrrhs.wifichat.R
 import com.esrrhs.wifichat.data.ChatHistoryStore
 import com.esrrhs.wifichat.data.HistoryEntry
 import com.esrrhs.wifichat.wifi.AndroidWifiHost
+import com.esrrhs.wifichat.wifi.LinkHost
+import com.esrrhs.wifichat.wifi.WifiAwareHost
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import com.esrrhs.wifichat.wifi.ShizukuShell
 import kotlinx.coroutines.CoroutineScope
@@ -90,7 +92,7 @@ class WifiChatService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var startJob: kotlinx.coroutines.Job? = null
-    private val hostRef = AtomicReference<AndroidWifiHost?>(null)
+    private val hostRef = AtomicReference<LinkHost?>(null)
     private val sessionRef = AtomicReference<Session?>(null)
     private val history by lazy { ChatHistoryStore(applicationContext) }
 
@@ -263,28 +265,37 @@ class WifiChatService : Service() {
     ) {
         stopLink()
         try {
-            // Prefer embedded ADB; fall back to external Shizuku if present.
-            val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
-            if (!adbReady) {
-                withContext(Dispatchers.IO) {
-                    runCatching { ShizukuShell.ensureBound() }
+            // Wi-Fi Aware needs neither root nor a shell, and it is the only transmit path
+            // Android 17 still allows — don't pay for an ADB handshake when it is available.
+            val aware = WifiAwareHost.isSupported(this@WifiChatService)
+            if (!aware) {
+                // Prefer embedded ADB; fall back to external Shizuku if present.
+                val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
+                if (!adbReady) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { ShizukuShell.ensureBound() }
+                    }
                 }
             }
             val (host, _, rxOnly, _, idJson) = withContext(Dispatchers.Default) {
-                val h = AndroidWifiHost(this@WifiChatService)
+                val h: LinkHost = if (aware) {
+                    WifiAwareHost(this@WifiChatService)
+                } else {
+                    AndroidWifiHost(this@WifiChatService)
+                }
                 hostRef.set(h)
                 val b = PrivilegeShell.backend()
                 var rx = rxOnlyIn
-                if (!rx && b == PrivilegeShell.Backend.NONE) {
+                if (!rx && !h.canTransmit()) {
                     rx = true
                     append(
                         ChatLine(
                             id = nextId(),
                             kind = ChatLine.Kind.SYSTEM,
-                            text = "No privileged shell — RX-only. Open Settings → Activate SoftAP TX (wireless debugging pair), or authorize Shizuku.",
+                            text = "No transmit path — RX-only. Wi-Fi Aware is unavailable on this device.",
                         ),
                     )
-                } else if (b != PrivilegeShell.Backend.NONE) {
+                } else if (!rx && !aware) {
                     append(
                         ChatLine(
                             id = nextId(),
@@ -292,7 +303,7 @@ class WifiChatService : Service() {
                             text = when (b) {
                                 PrivilegeShell.Backend.ADB -> "Embedded ADB shell ready — SoftAP TX + privileged scan enabled."
                                 PrivilegeShell.Backend.SHIZUKU -> "Shizuku shell ready — SoftAP TX + privileged scan enabled."
-                                PrivilegeShell.Backend.NONE -> ""
+                                PrivilegeShell.Backend.NONE -> "SoftAP TX enabled."
                             },
                         ),
                     )
@@ -306,12 +317,32 @@ class WifiChatService : Service() {
                     it.setRXOnly(rx)
                     it.setPrefix(prefix)
                     it.setDownloadDir(downloadDir)
+                    it.setFrameLen(h.frameLen().toLong())
+                    it.setNoDecoy(aware)
                 }
 
                 val s = Session(h, cfg, listener)
                 sessionRef.set(s)
                 s.start()
                 val id = JSONObject(s.identityJSON())
+                if (aware && !rx) {
+                    // Report what the engine actually negotiated, not what we asked for.
+                    val payload = runCatching {
+                        JSONObject(s.statusJSON()).optInt("rawPerSsid")
+                    }.getOrDefault(0)
+                    append(
+                        ChatLine(
+                            id = nextId(),
+                            kind = ChatLine.Kind.SYSTEM,
+                            text = if (payload > 0) {
+                                "Wi-Fi Aware link — $payload B payload per ${h.frameLen()} B frame " +
+                                    "(no developer options, no pairing)."
+                            } else {
+                                "Wi-Fi Aware link — TX/RX over NAN publish/subscribe."
+                            },
+                        ),
+                    )
+                }
                 StartResult(h, b, rx, s, id)
             }
 
@@ -346,7 +377,7 @@ class WifiChatService : Service() {
     }
 
     private data class StartResult(
-        val host: AndroidWifiHost,
+        val host: LinkHost,
         val backend: PrivilegeShell.Backend,
         val rxOnly: Boolean,
         val session: Session,
@@ -674,7 +705,7 @@ class WifiChatService : Service() {
             stealth: Boolean,
             rxOnly: Boolean,
             prefix: String,
-        ) {
+        ): Boolean {
             val i = Intent(context, WifiChatService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_NICK, nick)
@@ -683,12 +714,25 @@ class WifiChatService : Service() {
                 putExtra(EXTRA_RX_ONLY, rxOnly)
                 putExtra(EXTRA_PREFIX, prefix)
             }
-            context.startService(i)
+            return startSafely(context, i)
         }
 
         fun stop(context: Context) {
             val i = Intent(context, WifiChatService::class.java).apply { action = ACTION_STOP }
-            context.startService(i)
+            startSafely(context, i)
+        }
+
+        /**
+         * Android 12+ throws BackgroundServiceStartNotAllowedException when a started service is
+         * launched while the UID is in the background (locked screen, activity not yet resumed).
+         * Never let that kill the process — the caller retries from onResume.
+         */
+        private fun startSafely(context: Context, intent: Intent): Boolean = try {
+            context.startService(intent)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "startService not allowed right now, will retry on resume", t)
+            false
         }
     }
 }

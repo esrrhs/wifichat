@@ -23,6 +23,7 @@
     <string name="status_peers_tx_rx"> · 节点 %1$d · 发/收 %2$d/%3$d</string>
     <string name="backend_adb"> · ADB Shell</string>
     <string name="backend_shizuku"> · Shizuku</string>
+    <string name="backend_aware">Wi-Fi Aware</string>
     <string name="backend_rx_only"> · 仅接收</string>
 
     <!-- Room & DM bars -->
@@ -83,6 +84,8 @@
     <string name="settings_stealth">静默待机（Stealth）</string>
     <string name="settings_rx_only">强制仅接收（RX-only）</string>
     <string name="settings_softap_privilege">SoftAP 发送权限</string>
+    <string name="settings_link_channel">传输通道</string>
+    <string name="settings_link_aware">Wi-Fi Aware —— 不需要开发者模式、不需要无线调试、不需要配对。</string>
     <string name="privilege_adb_connected">内置 ADB Shell 已连接</string>
     <string name="privilege_shizuku_ready">外部 Shizuku 已授权</string>
     <string name="privilege_none">未激活 — 仅可接收</string>
@@ -106,13 +109,9 @@
     <string name="adb_dev_off_title">尚未开启开发者模式</string>
     <string name="adb_dev_off_body">请先在系统设置中开启开发者模式（设置 → 关于手机 → 连续点击版本号 7 次），然后再开启无线调试。</string>
     <string name="adb_open_dev_settings">前往设置开启开发者模式</string>
-    <string name="adb_btn_notif_pair">1. 弹出配对通知并前往无线调试</string>
-    <string name="adb_notif_pair_tip">在无线调试中点击「使用配对码配对设备」，然后直接下拉顶部通知栏输入 6 位配对码即可，无需切回 App 导致配对码失效。</string>
-    <string name="adb_manual_tip">也可直接在下方输入 6 位配对码（端口将自动发现）：</string>
-    <string name="adb_code_label">6 位配对码</string>
-    <string name="adb_btn_pair">2. 配对并连接 Shell</string>
-    <string name="adb_working">处理中…</string>
-    <string name="adb_pairing">正在配对…</string>
+    <string name="adb_btn_notif_pair">弹出配对通知并前往无线调试</string>
+    <string name="adb_notif_pair_tip">在无线调试中点击「使用配对码配对设备」，然后下拉顶部通知栏，在 WiFiChat 通知里输入 6 位配对码。配对码只能在通知栏输入：切回 App 会让配对弹窗失去前台，配对端口随即关闭。</string>
+    <string name="adb_notif_denied">通知权限未开启，无法在通知栏输入配对码。请在系统设置 → 应用 → WiFiChat → 通知 中允许通知后重试。</string>
     <string name="adb_reconnecting">正在重连…</string>
     <string name="adb_btn_reconnect">重新连接（本次开机已配对过）</string>
     <string name="adb_reconnect_ok">Shell 重连成功</string>

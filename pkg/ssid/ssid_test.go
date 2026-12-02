@@ -146,3 +146,69 @@ func TestInvalidPrefixRejected(t *testing.T) {
 		t.Fatalf("unexpected decoy SSID: %q", decoy)
 	}
 }
+
+// Wi-Fi Aware relays a 255-byte service-specific-info blob instead of a real SSID,
+// so the codec must be able to carry a much larger frame while staying printable ASCII
+// (the frame travels through Java/Kotlin strings, which must survive UTF-8).
+func TestASCII91MaxFrameRoundTrip(t *testing.T) {
+	c, err := NewCodecSized(ModeASCII91, "", MaxFrameLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SSIDLength() != MaxFrameLen {
+		t.Fatalf("frame len = %d, want %d", c.SSIDLength(), MaxFrameLen)
+	}
+	if c.RawBytes() != 207 {
+		t.Fatalf("expected 207 raw bytes in 255-char ASCII91, got %d", c.RawBytes())
+	}
+
+	cases := [][]byte{
+		bytes.Repeat([]byte{0x00}, c.RawBytes()),
+		bytes.Repeat([]byte{0xFF}, c.RawBytes()),
+	}
+	for i := 0; i < 200; i++ {
+		b := make([]byte, c.RawBytes())
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, b)
+	}
+	for idx, orig := range cases {
+		enc, err := c.Encode(orig)
+		if err != nil {
+			t.Fatalf("case %d encode: %v", idx, err)
+		}
+		if len(enc) != MaxFrameLen {
+			t.Fatalf("case %d encoded len=%d, want %d", idx, len(enc), MaxFrameLen)
+		}
+		if strings.ContainsAny(enc, "\"'\\ \t\r\n") {
+			t.Fatalf("case %d encoded unsafe chars", idx)
+		}
+		dec, err := c.Decode(enc)
+		if err != nil {
+			t.Fatalf("case %d decode: %v", idx, err)
+		}
+		if !bytes.Equal(dec, orig) {
+			t.Fatalf("case %d mismatch", idx)
+		}
+	}
+
+	// A 32-char frame must not decode with the 255-char codec and vice versa.
+	narrow, err := NewCodec(ModeASCII91, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := narrow.Encode(make([]byte, narrow.RawBytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Decode(enc); err == nil {
+		t.Fatal("255-codec must reject a 32-byte SSID frame")
+	}
+}
+
+func TestCodecSizedRejectsTooLong(t *testing.T) {
+	if _, err := NewCodecSized(ModeASCII91, "", MaxFrameLen+1); err == nil {
+		t.Fatal("frame len beyond MaxFrameLen must be rejected")
+	}
+}

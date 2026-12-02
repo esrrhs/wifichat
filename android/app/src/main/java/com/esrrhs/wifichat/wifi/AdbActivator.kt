@@ -28,15 +28,27 @@ object AdbActivator {
     )
 
     fun isDeveloperOptionsEnabled(context: Context): Boolean {
-        return try {
-            Settings.Global.getInt(
-                context.contentResolver,
-                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-                0,
-            ) != 0
-        } catch (_: Throwable) {
-            false
+        val cr = context.contentResolver
+        val dev = readGlobal(cr, "development_settings_enabled")
+        val adb = readGlobal(cr, "adb_enabled")
+        val adbWifi = readGlobal(cr, "adb_wifi_enabled")
+        Log.i(TAG, "dev-options dev=$dev adb=$adb adbWifi=$adbWifi")
+        // development_settings_enabled is the direct signal, but some vendor builds only expose
+        // it through the ADB switches (both live under developer options).
+        return dev.isTrue() || adb.isTrue() || adbWifi.isTrue()
+    }
+
+    private fun readGlobal(cr: android.content.ContentResolver, key: String): String? =
+        try {
+            Settings.Global.getString(cr, key)
+        } catch (t: Throwable) {
+            Log.w(TAG, "read global $key failed: ${t.javaClass.simpleName}")
+            null
         }
+
+    private fun String?.isTrue(): Boolean {
+        val v = this?.trim()?.lowercase() ?: return false
+        return v == "1" || v == "true"
     }
 
     fun status(context: Context): Status {
@@ -101,7 +113,11 @@ object AdbActivator {
 
     /**
      * Shizuku-style pairing: user only supplies the 6-digit pairing code;
-     * pairing port is auto-discovered via mDNS / TLS probe.
+     * pairing port is auto-discovered via mDNS / loopback scan.
+     *
+     * Ports are tried in parallel: the pairing port answers TLS1.3 immediately while the plain adb
+     * connect port stalls until the handshake timeout, so serial probing wasted seconds — long
+     * enough for the system to freeze this backgrounded process and abort pairing entirely.
      */
     suspend fun pairWithCodeOnly(
         context: Context,
@@ -115,14 +131,56 @@ object AdbActivator {
             )
         }
         AdbKeyStore.ensureIdentity(context)
-        val port = discoverPairPort(context)
-        if (port <= 0) {
+        val ports = AdbShellController.pairPorts(context)
+        if (ports.isEmpty()) {
             return@withContext Result.failure(
                 IllegalStateException(lctx.getString(R.string.pair_err_no_port)),
             )
         }
-        pair(context, port, cleanCode)
+        // 配对弹窗打开时，回环上同时开着「配对端口」和「连接端口」。把这份列表留给紧随其后的
+        // ensureConnected()，可直接命中连接端口，省掉一次 3 秒全段扫描（广播只有 10 秒预算）。
+        AdbShellController.rememberPorts(*ports)
+
+        // Result is a value class: storing it directly in AtomicReference compares unboxed
+        // identities, so wrap it in a plain object to keep compareAndSet semantics correct.
+        val winner = java.util.concurrent.atomic.AtomicReference<Outcome?>(null)
+        val lastFail = java.util.concurrent.atomic.AtomicReference<Outcome?>(null)
+        val winnerLatch = java.util.concurrent.CountDownLatch(1)
+        val allDone = java.util.concurrent.CountDownLatch(ports.size)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(ports.size.coerceIn(2, 6))
+        for (port in ports) {
+            pool.execute {
+                try {
+                    if (winner.get() == null) {
+                        val r = pairNow(context, port, cleanCode)
+                        if (r.isSuccess) {
+                            winner.compareAndSet(null, Outcome(r))
+                            winnerLatch.countDown()
+                        } else {
+                            lastFail.compareAndSet(null, Outcome(r))
+                        }
+                    }
+                } finally {
+                    allDone.countDown()
+                }
+            }
+        }
+        try {
+            val deadline = System.currentTimeMillis() + 2500
+            while (System.currentTimeMillis() < deadline) {
+                if (winnerLatch.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) break
+                if (allDone.count == 0L) break
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            pool.shutdownNow()
+        }
+        winner.get()?.result ?: lastFail.get()?.result
+            ?: Result.failure(IllegalStateException(lctx.getString(R.string.pair_err_no_port)))
     }
+
+    private class Outcome(val result: Result<String>)
 
     /**
      * Pair with the 6-digit code shown by the system wireless-debugging UI.
@@ -134,23 +192,33 @@ object AdbActivator {
         code: String,
         host: String = "127.0.0.1",
     ): Result<String> = withContext(Dispatchers.IO) {
+        pairNow(context, pairPort, code, host)
+    }
+
+    /** Blocking implementation of [pair]; callers must be on a background thread. */
+    private fun pairNow(
+        context: Context,
+        pairPort: Int,
+        code: String,
+        host: String = "127.0.0.1",
+    ): Result<String> {
         val lctx = LocaleHelper.localizedContext(context, LocaleHelper.getSavedLanguage(context))
         AdbKeyStore.ensureIdentity(context)
         if (pairPort <= 0) {
-            return@withContext Result.failure(
+            return Result.failure(
                 IllegalArgumentException(lctx.getString(R.string.pair_err_no_port)),
             )
         }
         val cleanCode = code.trim()
         if (!isValidPairingCode(cleanCode)) {
-            return@withContext Result.failure(
+            return Result.failure(
                 IllegalArgumentException(lctx.getString(R.string.pair_err_invalid_code)),
             )
         }
         val r = AdbPairClient.pair(host, pairPort, cleanCode)
         if (!r.ok) {
-            Log.w(TAG, "pair failed: ${r.message}")
-            return@withContext Result.failure(
+            Log.w(TAG, "pair failed on port $pairPort: ${r.message}")
+            return Result.failure(
                 IllegalStateException(r.message ?: lctx.getString(R.string.adb_pair_failed)),
             )
         }
@@ -158,9 +226,9 @@ object AdbActivator {
         // Immediately open a shell session so SoftAP commands work.
         val connected = AdbShellController.ensureConnected()
         if (!connected) {
-            return@withContext Result.success(lctx.getString(R.string.pair_ok_pending))
+            return Result.success(lctx.getString(R.string.pair_ok_pending))
         }
-        Result.success(lctx.getString(R.string.pair_ok_ready))
+        return Result.success(lctx.getString(R.string.pair_ok_ready))
     }
 
     suspend fun reconnect(context: Context): Boolean = withContext(Dispatchers.IO) {

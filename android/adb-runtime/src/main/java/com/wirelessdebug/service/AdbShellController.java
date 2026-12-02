@@ -153,10 +153,29 @@ public class AdbShellController {
         if (!keyFile.exists() || !certFile.exists()) return null;
         PrivateKey key = AdbClient.loadKey(readText(keyFile));
         String certPem = readText(certFile);
-        // 2) 发现无线调试端口（缓存/mDNS/本机监听端口，含 IPv6）
-        List<Integer> candidates = discoverPorts(ctx);
-        // 3) 逐个尝试连接（IPv4/IPv6 双栈，鸿蒙等 ROM 的 adbd 常仅监听 IPv6）
-        for (int port : candidates) {
+        // 2) 快速候选：缓存端口 / 明文 5555 / mDNS / 可读的 /proc 监听端口
+        List<Integer> quick = quickPorts(ctx);
+        AdbClient connected = tryConnectAll(ctx, quick, key, certPem);
+        if (connected != null) return connected;
+
+        // 3) 兜底：回环临时端口段扫描。Android 16+ 第三方应用读不到 /proc/net/tcp，
+        //    mDNS 也常被系统静默丢弃，此时只能靠「哪些端口真的开着」来定候选。
+        List<Integer> scanned = new ArrayList<>(scanEphemeralRange(LOOP4));
+        if (scanned.isEmpty() && LOOP6 != null) scanned.addAll(scanEphemeralRange(LOOP6));
+        scanned.removeAll(quick);
+        connected = tryConnectAll(ctx, scanned, key, certPem);
+        if (connected != null) return connected;
+
+        lastFailMs = System.currentTimeMillis();
+        writeDiag(ctx, "no port connected. quick=" + quick + " scanned=" + scanned);
+        return null;
+    }
+
+    /** 逐个候选端口做真实 ADB 握手（CNXN→STLS→TLS→CNXN），首个成功者即无线调试连接端口。 */
+    private static AdbClient tryConnectAll(
+            Context ctx, List<Integer> ports, PrivateKey key, String certPem) {
+        for (int port : ports) {
+            if (port <= 0) continue;
             AdbClient c = tryConnectPort(port, key, certPem);
             if (c != null) {
                 adb = c;
@@ -165,11 +184,9 @@ public class AdbShellController {
                 PairState.markPaired(ctx);
                 Log.i(TAG, "connected via wireless adb port " + port);
                 writeDiag(ctx, "connected port=" + port + " host=" + hostProbe(port));
-                return adb;
+                return c;
             }
         }
-        lastFailMs = System.currentTimeMillis();
-        writeDiag(ctx, "no port connected. candidates=" + candidates);
         return null;
     }
 
@@ -179,6 +196,9 @@ public class AdbShellController {
             AdbClient c = new AdbClient();
             c.tls = false;
             c.setClientCert(key, certPem);
+            // 探测阶段必须快速失败：候选里大多是无关服务，2s 内不握手成功就换下一个
+            c.connectTimeoutMs = 1200;
+            c.handshakeTimeoutMs = 1500;
             try {
                 if (c.connect(host, port, key)) { authRejected = false; return c; }
             } catch (Throwable t) {
@@ -199,7 +219,7 @@ public class AdbShellController {
     private static String hostProbe(int port) {
         for (String host : new String[]{"127.0.0.1", "::1"}) {
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 500);
+                s.connect(new InetSocketAddress(loopback(host), port), 500);
                 s.setSoTimeout(800);
                 s.getOutputStream().write(buildPacket("CNXN", 0x01000000, 256 * 1024, "device::".getBytes(StandardCharsets.UTF_8)));
                 s.getOutputStream().flush();
@@ -242,16 +262,21 @@ public class AdbShellController {
         } catch (Throwable ignored) {}
     }
 
-    /** 端口发现：缓存端口 -> mDNS -> 本机端口扫描（TCP 连通性）。 */
-    private static List<Integer> discoverPorts(Context ctx) {
+    /**
+     * 快速候选端口：缓存端口 -> 明文 5555 -> mDNS -> /proc 监听端口。
+     * 这几项都不做全段扫描，命中即秒连；全不命中才由调用方走 NIO 回环扫描。
+     */
+    private static List<Integer> quickPorts(Context ctx) {
         LinkedHashSet<Integer> set = new LinkedHashSet<>();
-        // 明文 AUTH 端口（adb tcpip 5555）：ColorOS 无线调试 TLS 端口系统性不可用，优先此通道
+        // 明文 AUTH 端口（adb tcpip 5555）：部分 ROM 无线调试 TLS 端口不可用时的备用通道
         set.add(5555);
         int cached = getCachedPort(ctx);
         if (cached > 0) set.add(cached);
+        // 配对扫描时顺带发现的「开着的端口」：配对成功后通常就是连接端口，可省掉一次 3 秒扫描
+        for (int p : getHintPorts(ctx)) set.add(p);
         int mdns = discoverMdns(ctx);
         if (mdns > 0) set.add(mdns);
-        // /proc 监听端口（含 IPv6 监听）直接纳入候选（仅当 /proc 可读时，不触发 256 线程全端口扫描）
+        // /proc 可读时直接拿到监听端口（含 IPv6 监听），无需扫描
         for (int p : procListenPorts()) set.add(p);
         return new ArrayList<>(set);
     }
@@ -263,6 +288,42 @@ public class AdbShellController {
         try {
             return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(PREF_PORT, 0);
         } catch (Throwable t) { return 0; }
+    }
+
+    private static final String PREF_HINTS = "wireless_port_hints";
+
+    /** 记录一组「刚刚确认处于监听状态」的回环端口，供下一次连接优先尝试。 */
+    public static void rememberPorts(int... ports) {
+        Context ctx = WdbContext.get();
+        if (ctx == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (int p : ports) {
+            if (p > 0) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(p);
+            }
+        }
+        try {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                    .putString(PREF_HINTS, sb.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static List<Integer> getHintPorts(Context ctx) {
+        List<Integer> out = new ArrayList<>();
+        try {
+            String raw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(PREF_HINTS, "");
+            if (raw != null) {
+                for (String part : raw.split(",")) {
+                    try {
+                        int p = Integer.parseInt(part.trim());
+                        if (p > 0) out.add(p);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
     }
 
     private static void cachePort(Context ctx, int port) {
@@ -290,7 +351,7 @@ public class AdbShellController {
                 @Override public void onDiscoveryStopped(String t) {}
             };
             nsd.discoverServices("_adb-tls-connect", NsdManager.PROTOCOL_DNS_SD, l);
-            latch.await(3500, TimeUnit.MILLISECONDS);
+            latch.await(1200, TimeUnit.MILLISECONDS);
             try { nsd.stopServiceDiscovery(l); } catch (Throwable ignored) {}
             if (port.get() > 0) return port.get();
         } catch (Throwable t) {
@@ -301,6 +362,13 @@ public class AdbShellController {
 
     /** 自动发现本机无线调试配对端口（用户打开「使用配对码配对设备」页面后由 mDNS 通告）。 */
     public static int findPairPort(Context ctx) {
+        // 端口扫描优先：Android 16+ 对应用的多播/本地网络访问有额外拦截，mDNS 记录常被静默丢弃
+        //（实测「pair socket mdns failed: Poll timed out」），而配对端口只在弹窗打开期间监听。
+        int scanned = scanPairPort();
+        if (scanned > 0) {
+            Log.d(TAG, "pair port from loopback scan: " + scanned);
+            return scanned;
+        }
         try {
             final AtomicInteger port = new AtomicInteger(-1);
             final CountDownLatch latch = new CountDownLatch(1);
@@ -318,7 +386,7 @@ public class AdbShellController {
                 @Override public void onDiscoveryStopped(String t) {}
             };
             nsd.discoverServices("_adb-tls-pairing", NsdManager.PROTOCOL_DNS_SD, l);
-            latch.await(3500, TimeUnit.MILLISECONDS);
+            latch.await(1500, TimeUnit.MILLISECONDS);
             try { nsd.stopServiceDiscovery(l); } catch (Throwable ignored) {}
             if (port.get() > 0) return port.get();
         } catch (Throwable t) {
@@ -326,9 +394,8 @@ public class AdbShellController {
         }
         return socketMdnsPair(ctx);
     }
-    private static volatile long lastScanMs;
 
-    /** 轻量检测无线调试是否已开启（缓存端口 + mDNS + 本机端口扫描兜底）。ColorOS 等 ROM 的 mDNS 常超时，必须扫描兜底。 */
+    /** 轻量检测无线调试是否已开启（缓存端口可连 + mDNS）。mDNS 常被系统拦掉，此时交给 ensureConnected 真握手判定。 */
     public static boolean wirelessDebugReady(Context ctx) {
         if (isConnected()) return true;
         try {
@@ -338,15 +405,6 @@ public class AdbShellController {
             if (mdns > 0) {
                 cachePort(ctx, mdns);
                 return true;
-            }
-            // mDNS 失败：并发扫描本机端口，发现监听端口即视为无线调试已开启（带 10 秒冷却防刷）
-            if (System.currentTimeMillis() - lastScanMs < 10_000) return false;
-            lastScanMs = System.currentTimeMillis();
-            for (int p : scanLocalPorts()) {
-                if (p > 0) {
-                    cachePort(ctx, p);
-                    return true;
-                }
             }
             return false;
         } catch (Throwable t) {
@@ -374,126 +432,174 @@ public class AdbShellController {
         return ports;
     }
 
-    /** 候选端口：/proc 监听列表优先（覆盖 IPv6 监听）；为空时并发范围扫描兜底。 */
+    /** 候选端口：/proc 监听列表 + 临时端口段全量补扫（配对端口随机分配，不能提前收敛）。 */
     private static java.util.List<Integer> pairPortCandidates() {
-        java.util.List<Integer> fromProc = new java.util.ArrayList<>(procListenPorts());
-        if (!fromProc.isEmpty()) return fromProc;
-        final int from = 30000, to = 65535;
-        final java.util.List<Integer> open = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        final ExecutorService pool = Executors.newFixedThreadPool(96);
+        java.util.LinkedHashSet<Integer> candidates = new java.util.LinkedHashSet<>(procListenPorts());
+        candidates.addAll(scanEphemeralRange(LOOP4));
+        return new java.util.ArrayList<>(candidates);
+    }
+
+    /**
+     * 回环临时端口段（配对端口由系统随机分配，落在 Linux ephemeral range 32768-60999）。
+     * 用单线程 NIO 批量非阻塞 connect：28000 个探测不再需要 256 个线程，也不会因线程池调度
+     * 拖到 8-10 秒（那样必然撑爆广播 10 秒上限变成 ANR）。
+     */
+    private static java.util.List<Integer> scanEphemeralRange(InetAddress host) {
+        final int from = 32768, to = 60999, batch = 512;
+        if (host == null) return new java.util.ArrayList<>();
+        final java.util.List<Integer> open = new java.util.ArrayList<>();
+        final long t0 = System.currentTimeMillis();
+        java.nio.channels.Selector sel = null;
         try {
+            sel = java.nio.channels.Selector.open();
+            java.util.List<java.nio.channels.SocketChannel> pending = new java.util.ArrayList<>(batch);
             for (int port = from; port <= to; port++) {
-                if (open.size() >= 8) break;
-                final int p = port;
-                pool.execute(() -> {
-                    if (open.size() >= 8) return;
-                    if (canConnectLoopback(p)) open.add(p);
-                });
+                // Hard budget: the whole pairing flow runs inside a broadcast (10s ANR limit).
+                if (System.currentTimeMillis() - t0 > 3000) {
+                    Log.d(TAG, "scan ephemeral budget hit at port " + port);
+                    break;
+                }
+                java.nio.channels.SocketChannel ch = null;
+                try {
+                    ch = java.nio.channels.SocketChannel.open();
+                    ch.configureBlocking(false);
+                    ch.connect(new java.net.InetSocketAddress(host, port));
+                    pending.add(ch);
+                } catch (Throwable t) {
+                    closeQuietly(ch);
+                    continue;
+                }
+                if (pending.size() >= batch) {
+                    drainConnects(sel, pending, open);
+                }
             }
-            pool.shutdown();
-            pool.awaitTermination(15, TimeUnit.SECONDS);
+            drainConnects(sel, pending, open);
         } catch (Throwable t) {
-            Log.d(TAG, "scan pair ports failed: " + t.getMessage());
+            Log.d(TAG, "scan ephemeral range failed: " + t.getMessage());
         } finally {
-            pool.shutdownNow();
+            try { if (sel != null) sel.close(); } catch (Throwable ignored) {}
         }
+        java.util.Collections.sort(open);
+        Log.d(TAG, "scan ephemeral " + from + "-" + to + " open=" + open.size()
+                + " in " + (System.currentTimeMillis() - t0) + "ms");
         return new java.util.ArrayList<>(open);
     }
 
-    /** 回环连通性探测（IPv4 + IPv6 双栈）。 */
+    /** 等待一批非阻塞 connect 完成，成功的端口写入 [open]，随后关闭全部通道。 */
+    private static void drainConnects(
+            java.nio.channels.Selector sel,
+            java.util.List<java.nio.channels.SocketChannel> pending,
+            java.util.List<Integer> open) {
+        if (pending.isEmpty()) return;
+        for (java.nio.channels.SocketChannel ch : pending) {
+            try {
+                ch.register(sel, java.nio.channels.SelectionKey.OP_CONNECT, ch);
+            } catch (Throwable ignored) {}
+        }
+        int remaining = pending.size();
+        // Loopback connects always finish (success or RST) — never abandon a batch early, otherwise
+        // the real pairing port gets dropped with its batch. Guard only against pathological stalls.
+        long deadline = System.currentTimeMillis() + 2000;
+        while (remaining > 0 && System.currentTimeMillis() < deadline) {
+            int n;
+            try {
+                n = sel.select(5);
+            } catch (Throwable t) {
+                break;
+            }
+            if (n == 0) continue;
+            java.util.Iterator<java.nio.channels.SelectionKey> it = sel.selectedKeys().iterator();
+            while (it.hasNext()) {
+                java.nio.channels.SelectionKey key = it.next();
+                it.remove();
+                java.nio.channels.SocketChannel ch = (java.nio.channels.SocketChannel) key.channel();
+                remaining--;
+                try {
+                    if (ch.finishConnect()) open.add(ch.socket().getPort());
+                } catch (Throwable ignored) {}
+                try { key.cancel(); } catch (Throwable ignored) {}
+                closeQuietly(ch);
+            }
+        }
+        for (java.nio.channels.SocketChannel ch : pending) {
+            closeQuietly(ch);
+        }
+        pending.clear();
+    }
+
+    private static void closeQuietly(java.nio.channels.SocketChannel ch) {
+        if (ch == null) return;
+        try { ch.close(); } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Cached loopback addresses. Calling InetAddress.getByName("127.0.0.1") per probe serializes all
+     * worker threads on the resolver lock — 28k ports x 2 hosts turned a ~1s scan into 10s+, which
+     * tripped the 10s broadcast ANR limit and aborted pairing.
+     */
+    private static final InetAddress LOOP4 = loopback4();
+    private static final InetAddress LOOP6 = loopback6();
+
+    private static InetAddress loopback4() {
+        try { return InetAddress.getByAddress(new byte[]{127, 0, 0, 1}); } catch (Throwable t) { return null; }
+    }
+
+    private static InetAddress loopback6() {
+        try {
+            return InetAddress.getByAddress(new byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+        } catch (Throwable t) { return null; }
+    }
+
+    private static InetAddress loopback(String host) {
+        return "::1".equals(host) ? LOOP6 : LOOP4;
+    }
+
+    /** 回环连通性探测（IPv4 + IPv6 双栈）。未监听端口会立即 RST，但高并发下需留足 120ms。 */
     private static boolean canConnectLoopback(int port) {
         for (String host : new String[]{"127.0.0.1", "::1"}) {
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 100);
+                s.connect(new InetSocketAddress(loopback(host), port), 120);
                 return true;
             } catch (Throwable ignored) {}
         }
         return false;
     }
 
-    /** 返回全部候选端口，TLS 配对端口优先（适配 IPv4 与 IPv6 监听）。 */
+    /**
+     * 配对候选端口：回环上「真的开着」的端口（配对端口只在配对弹窗打开期间监听，
+     * 由系统随机分配，落在 32768-60999）。这里不再用 TLS 探测做区分——Android 14+
+     * 的 adbd 只接受 TLS1.3/PSK，普通 ClientHello 会被直接拒绝，探测结果不可用。
+     */
     public static java.util.List<Integer> scanPairPorts() {
-        java.util.List<Integer> candidates = pairPortCandidates();
-        final java.util.List<Integer> tlsFirst = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        final java.util.List<Integer> rest = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        if (!candidates.isEmpty()) {
-            final ExecutorService pool = Executors.newFixedThreadPool(Math.min(24, Math.max(4, candidates.size())));
-            try {
-                for (int p : candidates) {
-                    final int port = p;
-                    pool.execute(() -> {
-                        if (isPairingTlsPort(port)) tlsFirst.add(port); else rest.add(port);
-                    });
-                }
-                pool.shutdown();
-                pool.awaitTermination(12, TimeUnit.SECONDS);
-            } catch (Throwable t) {
-                Log.d(TAG, "probe pair ports failed: " + t.getMessage());
-            } finally {
-                pool.shutdownNow();
-            }
-        }
-        java.util.Collections.sort(tlsFirst);
-        java.util.Collections.sort(rest);
-        tlsFirst.addAll(rest);
-        Log.d(TAG, "scanPairPorts -> " + tlsFirst);
-        return tlsFirst;
+        java.util.List<Integer> list = pairPortCandidates();
+        java.util.Collections.sort(list);
+        Log.d(TAG, "scanPairPorts -> " + list);
+        return list;
     }
 
-    /** 兼容旧调用：返回第一个 TLS 配对端口，无则 -1。 */
+    /** 兼容旧调用：返回第一个候选配对端口，无则 -1。 */
     public static int scanPairPort() {
         java.util.List<Integer> list = scanPairPorts();
-        if (list.isEmpty()) return -1;
-        int first = list.get(0);
-        return isPairingTlsPort(first) ? first : -1;
+        return list.isEmpty() ? -1 : list.get(0);
     }
 
-    /** 返回该端口可完成 TLS 探测的回环地址（"127.0.0.1"/"::1"），探测失败返回 null。 */
-    public static String pairHostFor(int port) {
-        for (String host : new String[]{"127.0.0.1", "::1"}) {
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 300);
-                if (isPairingTlsPort(s)) return host;
-            } catch (Throwable ignored) {}
+    /**
+     * 配对候选端口：排除已缓存的无线调试连接端口（那个端口做配对必然失败）。
+     * 展开到 4 个即可——同一时刻回环上的监听端口通常只有 2-3 个。
+     */
+    public static int[] pairPorts(Context ctx) {
+        java.util.List<Integer> all = scanPairPorts();
+        int connect = getCachedPort(ctx);
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        for (int p : all) {
+            if (p <= 0 || p == connect || p == 5555) continue;
+            out.add(p);
+            if (out.size() >= 4) break;
         }
-        return null;
-    }
-
-    /** 连接后 TLS 探测。 */
-    private static boolean isPairingTlsPort(int port) {
-        for (String host : new String[]{"127.0.0.1", "::1"}) {
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 200);
-                if (isPairingTlsPort(s)) return true;
-            } catch (Throwable ignored) {}
-        }
-        return false;
-    }
-
-    /** TLS 探测（已连接）：发送完整最小 TLS1.2 ClientHello，配对端口回 ServerHello（首字节 0x16），连接端口回明文 adb 协议。 */
-    private static boolean isPairingTlsPort(Socket s) {
-        try {
-            s.setSoTimeout(800);
-            java.io.OutputStream out = s.getOutputStream();
-            java.util.Random rnd = new java.util.Random();
-            byte[] hs = new byte[45];
-            hs[0] = 0x01;                      // ClientHello
-            hs[1] = 0x00; hs[2] = 0x00; hs[3] = 41; // 握手体长度
-            hs[4] = 0x03; hs[5] = 0x03;        // TLS 1.2
-            for (int i = 6; i < 38; i++) hs[i] = (byte) rnd.nextInt(256); // 32 字节随机数
-            hs[38] = 0x00;                     // session id len
-            hs[39] = 0x00; hs[40] = 0x02;      // cipher suites len
-            hs[41] = 0x00; hs[42] = 0x2f;      // TLS_RSA_WITH_AES_128_CBC_SHA
-            hs[43] = 0x01; hs[44] = 0x00;      // compression
-            out.write(0x16); out.write(0x03); out.write(0x01); // 记录头
-            out.write(0x00); out.write(45);    // 记录长度
-            out.write(hs);
-            out.flush();
-            int first = s.getInputStream().read();
-            return first == 0x16;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        int[] arr = new int[out.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = out.get(i);
+        Log.d(TAG, "pairPorts -> " + out + " (connect=" + connect + ")");
+        return arr;
     }
 
     private static int socketMdnsPair(Context ctx) {
@@ -599,23 +705,6 @@ public class AdbShellController {
             try { if (lock != null) lock.release(); } catch (Throwable ignored) {}
         }
         return -1;
-    }
-
-    /** 扫描本机监听端口：优先 /proc 监听列表（覆盖鸿蒙 IPv6 监听）；不可读时双栈范围扫描兜底。 */
-    private static List<Integer> scanLocalPorts() {
-        List<Integer> fromProc = new ArrayList<>(procListenPorts());
-        if (!fromProc.isEmpty()) return fromProc;
-        ConcurrentLinkedQueue<Integer> found = new ConcurrentLinkedQueue<>();
-        ExecutorService pool = Executors.newFixedThreadPool(256);
-        for (int port = 30000; port <= 60000; port++) {
-            final int p = port;
-            pool.execute(() -> {
-                if (canConnectLoopback(p)) found.add(p);
-            });
-        }
-        pool.shutdown();
-        try { pool.awaitTermination(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
-        return new ArrayList<>(found);
     }
 
     private static byte[] buildMdnsQuery() {

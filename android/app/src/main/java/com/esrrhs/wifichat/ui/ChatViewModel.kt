@@ -193,7 +193,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startLink() {
         val p = chatPrefs.value
         val initialKey = if (_activeTab.value == ChatTab.ROOM) p.key else ""
-        WifiChatService.start(
+        val accepted = WifiChatService.start(
             getApplication(),
             nick = p.nick,
             key = initialKey,
@@ -201,6 +201,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             rxOnly = p.rxOnly,
             prefix = p.prefix,
         )
+        // Rejected while the app is not in the foreground (e.g. launched behind the keyguard);
+        // MainActivity.onResume calls ensureStarted() again so the link still comes up.
+        if (!accepted) return
         viewModelScope.launch {
             repeat(40) {
                 val svc = WifiChatService.instance

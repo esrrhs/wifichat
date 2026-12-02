@@ -43,10 +43,14 @@ func (d *hostDriver) Name() string {
 
 func (d *hostDriver) MaxSlots() int { return 1 }
 
-func (d *hostDriver) RecommendedDwell() time.Duration { return 850 * time.Millisecond }
+// RecommendedDwell is the per-SSID slot time. Changing the SoftAP SSID costs a full
+// stop+start on Android (LocalOnlyHotspot, ~0.8-1.5 s), so the slot must be long enough
+// for the AP to come up and stay up for at least one receiver scan (~550 ms). 850 ms made
+// the AP restart continuously and no beacon was ever aired for a full scan cycle.
+func (d *hostDriver) RecommendedDwell() time.Duration { return 800 * time.Millisecond }
 
 func (d *hostDriver) RecommendedScanInterval() time.Duration {
-	return 550 * time.Millisecond
+	return 500 * time.Millisecond
 }
 
 func (d *hostDriver) SetSSIDs(ctx context.Context, ssids []string) error {

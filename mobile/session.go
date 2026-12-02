@@ -22,6 +22,13 @@ type SessionConfig struct {
 	Stealth     bool
 	RXOnly      bool
 	DownloadDir string
+	// FrameLen is the carrier frame length; 0 means 32 (802.11 SSID). Set 255
+	// when the Host relays frames over Wi-Fi Aware service info. Both ends of a
+	// conversation must use the same value or they will not decode each other.
+	FrameLen int
+	// NoDecoy skips the idle camouflage SSID; set it for non-scan carriers such
+	// as Wi-Fi Aware.
+	NoDecoy bool
 }
 
 // Session is the gomobile-facing handle around the WiFiChat engine.
@@ -65,6 +72,8 @@ func (s *Session) buildEngine() error {
 		Passphrase:  s.cfg.Key,
 		Encoding:    ssid.ModeASCII91,
 		Prefix:      s.cfg.Prefix,
+		FrameLen:    s.cfg.FrameLen,
+		NoDecoy:     s.cfg.NoDecoy,
 		DecoySSID:   s.cfg.Decoy,
 		Stealth:     s.cfg.Stealth,
 		RXOnly:      s.cfg.RXOnly,

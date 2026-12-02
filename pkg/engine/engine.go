@@ -81,6 +81,13 @@ type Options struct {
 	Passphrase      string
 	Encoding        ssid.Mode
 	Prefix          string
+	// FrameLen is the carrier frame length in bytes/chars (0 = 32, an 802.11 SSID).
+	// Set it to 255 on carriers that can relay a longer payload (Wi-Fi Aware).
+	// Every participant must use the same value.
+	FrameLen int
+	// NoDecoy stops broadcasting a camouflage SSID while idle. Appropriate for
+	// carriers whose payload is not visible in a scan list (Wi-Fi Aware).
+	NoDecoy bool
 	DecoySSID       string
 	Stealth         bool
 	RXOnly          bool
@@ -143,7 +150,7 @@ func New(opts Options) (*Engine, error) {
 	if mode == "" {
 		mode = ssid.ModeASCII91
 	}
-	codec, err := ssid.NewCodec(mode, opts.Prefix)
+	codec, err := ssid.NewCodecSized(mode, opts.Prefix, opts.FrameLen)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +207,7 @@ func (e *Engine) Start() error {
 
 	if !e.opts.RXOnly && !e.opts.Stealth {
 		_ = e.QueueHello()
-	} else if !e.opts.RXOnly && e.opts.Stealth {
+	} else if !e.opts.RXOnly && e.opts.Stealth && !e.opts.NoDecoy {
 		_ = e.applySSIDs([]string{e.decoy})
 	}
 
@@ -258,7 +265,7 @@ func (e *Engine) SetStealth(stealth bool) {
 	e.mu.Lock()
 	e.opts.Stealth = stealth
 	e.mu.Unlock()
-	if stealth && !e.opts.RXOnly {
+	if stealth && !e.opts.RXOnly && !e.opts.NoDecoy {
 		_ = e.applySSIDs([]string{e.decoy})
 	} else if !stealth && !e.opts.RXOnly {
 		_ = e.QueueHello()
@@ -632,10 +639,12 @@ func (e *Engine) stepTx() ([]string, *Progress) {
 	}
 
 	if len(bodies) == 0 {
-		if e.opts.Stealth || len(e.lastSSIDs) == 0 {
-			return []string{e.decoy}, prog
+		// NoDecoy carriers (Wi-Fi Aware) keep the last frame published instead of swapping
+		// in a decoy SSID: the service info is only visible to subscribers of our service,
+		// so camouflage buys nothing while a swap costs one publish update per tick.
+		if e.opts.NoDecoy {
+			return nil, prog
 		}
-		// Return decoy when idle so hotspot doesn't keep stale transfer frames forever.
 		return []string{e.decoy}, prog
 	}
 

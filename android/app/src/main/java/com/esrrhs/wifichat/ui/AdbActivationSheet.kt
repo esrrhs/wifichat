@@ -12,14 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -36,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,15 +56,19 @@ fun AdbActivationSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var status by remember { mutableStateOf(AdbActivator.status(context)) }
-    var pairCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
+    val notifDeniedText = stringResource(R.string.adb_notif_denied)
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             PairNotificationHelper.showPairingInputNotification(context)
+        } else {
+            // Without notifications there is no way to type the code while the pairing sheet stays
+            // open, so say it out loud instead of silently falling through.
+            message = notifDeniedText
         }
         AdbActivator.openWirelessDebuggingSettings(context)
     }
@@ -147,92 +148,51 @@ fun AdbActivationSheet(
                         }
                     }
                 }
-            } else {
-                FilledTonalButton(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= 33 &&
-                            !PairNotificationHelper.hasNotificationPermission(context)
-                        ) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            PairNotificationHelper.showPairingInputNotification(context)
-                            AdbActivator.openWirelessDebuggingSettings(context)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.adb_btn_notif_pair))
-                }
+            }
 
-                Text(
-                    stringResource(R.string.adb_notif_pair_tip),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // Pairing controls stay available even when the developer-options flag cannot be read:
+            // some ROMs (e.g. Android 17) hide development_settings_enabled / adb_enabled from apps.
+            FilledTonalButton(
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        !PairNotificationHelper.hasNotificationPermission(context)
+                    ) {
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        PairNotificationHelper.showPairingInputNotification(context)
+                        AdbActivator.openWirelessDebuggingSettings(context)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.adb_btn_notif_pair))
+            }
 
-                Text(
-                    stringResource(R.string.adb_manual_tip),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(
+                stringResource(R.string.adb_notif_pair_tip),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                OutlinedTextField(
-                    value = pairCode,
-                    onValueChange = { pairCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                    label = { Text(stringResource(R.string.adb_code_label)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    enabled = !busy,
-                )
-
-                val pairingText = stringResource(R.string.adb_pairing)
-                val pairFailedText = stringResource(R.string.adb_pair_failed)
-                Button(
-                    onClick = {
-                        busy = true
-                        message = pairingText
-                        scope.launch {
-                            val result = AdbActivator.pairWithCodeOnly(context, pairCode)
-                            busy = false
-                            status = AdbActivator.status(context)
-                            result.onSuccess {
-                                message = it
-                                onActivated()
-                            }.onFailure {
-                                message = it.message ?: pairFailedText
-                            }
-                        }
-                    },
-                    enabled = !busy && AdbActivator.isValidPairingCode(pairCode),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        if (busy) stringResource(R.string.adb_working)
-                        else stringResource(R.string.adb_btn_pair),
-                    )
-                }
-
-                val reconnectingText = stringResource(R.string.adb_reconnecting)
-                val reconnectOkText = stringResource(R.string.adb_reconnect_ok)
-                val reconnectFailText = stringResource(R.string.adb_reconnect_fail)
-                FilledTonalButton(
-                    onClick = {
-                        busy = true
-                        message = reconnectingText
-                        scope.launch {
-                            val ok = AdbActivator.reconnect(context)
-                            busy = false
-                            status = AdbActivator.status(context)
-                            message = if (ok) reconnectOkText else reconnectFailText
-                            if (ok) onActivated()
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.adb_btn_reconnect))
-                }
+            val reconnectingText = stringResource(R.string.adb_reconnecting)
+            val reconnectOkText = stringResource(R.string.adb_reconnect_ok)
+            val reconnectFailText = stringResource(R.string.adb_reconnect_fail)
+            FilledTonalButton(
+                onClick = {
+                    busy = true
+                    message = reconnectingText
+                    scope.launch {
+                        val ok = AdbActivator.reconnect(context)
+                        busy = false
+                        status = AdbActivator.status(context)
+                        message = if (ok) reconnectOkText else reconnectFailText
+                        if (ok) onActivated()
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.adb_btn_reconnect))
             }
 
             if (message.isNotBlank()) {

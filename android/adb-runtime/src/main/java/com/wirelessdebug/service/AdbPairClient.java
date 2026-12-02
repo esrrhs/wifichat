@@ -86,8 +86,8 @@ public class AdbPairClient {
 
             // 1) TLS 连接配对端口（带客户端证书）
             Socket raw = new Socket();
-            raw.connect(new InetSocketAddress(host, pairPort), 3000);
-            raw.setSoTimeout(8000);
+            raw.connect(new InetSocketAddress(host, pairPort), 1500);
+            raw.setSoTimeout(3000);
             SSLContext sc = SSLContext.getInstance("TLS", Conscrypt.newProvider()); // 捆绑 Conscrypt，ROM 无系统 Conscrypt 也可导出密钥
             sc.init(buildKeyManagers(key, certPem), new TrustManager[]{new X509TrustManager() {
                 public void checkClientTrusted(X509Certificate[] c, String a) {}
@@ -97,7 +97,7 @@ public class AdbPairClient {
             SSLSocket sock = (SSLSocket) sc.getSocketFactory().createSocket(raw, host, pairPort, true);
             sock.setUseClientMode(true);
             sock.setEnabledProtocols(new String[]{"TLSv1.3"}); // adbd 配对服务器仅允许 TLS1.3
-            sock.setSoTimeout(8000);
+            sock.setSoTimeout(3000);
             try {
                 sock.startHandshake();
             } catch (Throwable t) {
