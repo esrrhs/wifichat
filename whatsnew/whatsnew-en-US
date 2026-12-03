@@ -1,5 +1,4 @@
-WiFiChat 0.2.5:
-- Full Simplified Chinese localization and in-app language selector (System / 中文 / English)
-- Developer options check with one-tap jump to Settings when disabled
-- Shizuku-style notification shade pairing: enter only the 6-digit code from the top notification
-- CI localization parity & manifest checks
+WiFiChat 0.2.6:
+- Wi-Fi Aware (NAN) carrier with 255-byte frames (~9x payload per frame), requiring no root, developer options, or pairing
+- Wireless debugging fallback fixes: improved ADB probing & handshake, notification-only pairing, and crash/ANR fixes
+- UI improvements: edge-to-edge keyboard padding and cleaner Wi-Fi Aware settings
