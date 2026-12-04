@@ -273,8 +273,12 @@ mock_send_file() {
 
 screencap() {
   local serial="$1" dest="$2"
-  "$ADB" -s "$serial" shell screencap -p /sdcard/wifichat-shot.png >/dev/null
-  "$ADB" -s "$serial" pull /sdcard/wifichat-shot.png "$dest" >/dev/null
+  mkdir -p "$(dirname "$dest")"
+  "$ADB" -s "$serial" shell screencap -p /sdcard/wifichat-shot.png >/dev/null || return 0
+  "$ADB" -s "$serial" pull /sdcard/wifichat-shot.png "$dest" >/dev/null || {
+    log "screenshot $dest skipped (pull failed)"
+    return 0
+  }
   log "screenshot $dest"
 }
 
@@ -455,7 +459,9 @@ else
   ui_texts "$SERIAL_B" || true
   die "file $FILE_NAME did not arrive on bob after ${FILE_WAIT}s"
 fi
-screencap "$SERIAL_A" "/workspace/wifichat-emu-alice-file.png"
-screencap "$SERIAL_B" "/workspace/wifichat-emu-bob-file.png"
+# GitHub runners have no /workspace; keep local default but fall back to /tmp.
+SHOT_DIR="${SHOT_DIR:-${RUNNER_TEMP:-/tmp}}"
+screencap "$SERIAL_A" "$SHOT_DIR/wifichat-emu-alice-file.png"
+screencap "$SERIAL_B" "$SHOT_DIR/wifichat-emu-bob-file.png"
 
 log "SUCCESS: dual-emulator shared-folder checks passed"
