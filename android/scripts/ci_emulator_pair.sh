@@ -35,7 +35,7 @@ SERIAL_B="${SERIAL_B:-emulator-5556}"
 BOOT_EMULATORS="${BOOT_EMULATORS:-1}"
 MEM="${EMULATOR_MEMORY:-1536}"
 
-log() { printf '>> %s\n' "$*"; }
+log() { printf '>> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 need_kvm() {
@@ -201,9 +201,12 @@ PY
 mount_share() {
   local serial="$1"
   "$ADB" -s "$serial" root >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" wait-for-device >/dev/null
+  # adb root restarts adbd; a bare wait-for-device hangs forever on a bad serial.
+  timeout 20 "$ADB" -s "$serial" wait-for-device >/dev/null 2>&1 \
+    || die "adb wait-for-device timed out after root on $serial"
   sleep 1
-  "$ADB" -s "$serial" wait-for-device >/dev/null
+  timeout 20 "$ADB" -s "$serial" wait-for-device >/dev/null 2>&1 \
+    || die "adb wait-for-device timed out after root on $serial"
   "$ADB" -s "$serial" push "$ROOT/bin/mockairfs" /data/local/tmp/mockairfs >/dev/null
   "$ADB" -s "$serial" shell "su 0 sh -c '
     setenforce 0 >/dev/null 2>&1 || true
@@ -322,6 +325,10 @@ if [[ "$BOOT_EMULATORS" == "1" ]]; then
   ensure_avd "$AVD_B"
   SERIAL_A="$(boot_emulator "$AVD_A" 5554)"
   SERIAL_B="$(boot_emulator "$AVD_B" 5556)"
+  case "$SERIAL_A$SERIAL_B" in
+    emulator-[0-9]*emulator-[0-9]*) ;;
+    *) die "unexpected emulator serials: A='$SERIAL_A' B='$SERIAL_B'" ;;
+  esac
 fi
 log "devices: $SERIAL_A $SERIAL_B"
 
