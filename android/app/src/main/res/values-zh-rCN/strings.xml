@@ -9,6 +9,7 @@
     <string name="tab_public">公共</string>
     <string name="tab_room">房间</string>
     <string name="tab_dm">私聊</string>
+    <string name="tab_boards">Board</string>
     <string name="tab_dm_peer">私聊 · %1$s</string>
     <string name="cd_peers">附近节点</string>
     <string name="cd_help">帮助</string>
@@ -19,11 +20,14 @@
     <string name="status_idle">空闲</string>
     <string name="status_listening_rx">仅接收监听中</string>
     <string name="status_on_air">空中链路已开启</string>
+    <string name="status_on_air_mock">模拟信道已开启</string>
+    <string name="status_on_air_tcp">TCP 信道已开启</string>
     <string name="status_start_failed">启动失败</string>
     <string name="status_peers_tx_rx"> · 节点 %1$d · 发/收 %2$d/%3$d</string>
     <string name="backend_adb"> · ADB Shell</string>
     <string name="backend_shizuku"> · Shizuku</string>
     <string name="backend_aware">Wi-Fi Aware</string>
+    <string name="backend_mock"> · 模拟信道</string>
     <string name="backend_rx_only"> · 仅接收</string>
 
     <!-- Room & DM bars -->
@@ -35,6 +39,7 @@
     <string name="dm_sas_label">安全码 %1$s</string>
 
     <!-- Onboarding & Empty hint -->
+    <string name="banner_mock_radio">模拟信道 —— 帧通过共享文件夹（或可选 TCP 中继）传输，不是真实 Wi-Fi Aware。仅用于模拟器或实验室测试。</string>
     <string name="banner_rx_with_nick">仅接收模式 · 激活无线调试即可发送消息</string>
     <string name="banner_rx_no_nick">仅接收模式 · 设置昵称并激活发送权限即可聊天</string>
     <string name="btn_set_nick">设昵称</string>
@@ -56,6 +61,12 @@
     <string name="cd_retry_file">重发上次文件</string>
     <string name="cd_send_file">发送文件</string>
     <string name="cd_send">发送</string>
+    <string name="cd_send_image">发送图片</string>
+    <string name="transfer_eta">剩余 %1$s</string>
+    <string name="transfer_eta_unknown">正在估算时间</string>
+    <string name="transfer_progress">%1$s · %2$s</string>
+    <string name="file_too_large">这个文件有 %1$s，上限是 %2$s。</string>
+    <string name="file_receiving">正在接收 %1$s</string>
 
     <!-- Help sheet -->
     <string name="help_title">WiFiChat 使用说明</string>
@@ -86,6 +97,18 @@
     <string name="settings_softap_privilege">SoftAP 发送权限</string>
     <string name="settings_link_channel">传输通道</string>
     <string name="settings_link_aware">Wi-Fi Aware —— 不需要开发者模式、不需要无线调试、不需要配对。</string>
+    <string name="settings_transport">通信方式</string>
+    <string name="settings_transport_wifi">Wi-Fi</string>
+    <string name="settings_transport_tcp">TCP 服务器</string>
+    <string name="settings_tcp_server">Board 服务器地址</string>
+    <string name="settings_tcp_server_hint">host:port（例如 192.168.1.10:7480）</string>
+    <string name="settings_tcp_room">服务器房间名</string>
+    <string name="settings_tcp_hint">修改服务器或房间后请重新开启链路。聊天者占用房间名额；Board 页只是同一连接的只读视图。</string>
+    <string name="boards_empty">还没有 board。开启链路后，这里会定时刷新显示。</string>
+    <string name="boards_own">%1$s（自己）</string>
+    <string name="boards_meta">rev %1$d · %2$d 字节</string>
+    <string name="boards_empty_payload">（空）</string>
+    <string name="settings_link_mock">模拟信道 —— 共享文件夹，或可选 TCP 中继（每帧 255 字节），不是真实 Wi-Fi 链路。</string>
     <string name="privilege_adb_connected">内置 ADB Shell 已连接</string>
     <string name="privilege_shizuku_ready">外部 Shizuku 已授权</string>
     <string name="privilege_none">未激活 — 仅可接收</string>
@@ -94,8 +117,10 @@
 
     <!-- Peers dialog -->
     <string name="peers_title">附近节点</string>
-    <string name="peers_empty">暂未解码到 Hello 信标。请等待附近节点广播或关闭静默模式。</string>
+    <string name="peers_empty">附近暂时没有人。Hello 心跳约每 20 秒一次，超过约一分钟没有信号的节点会从列表中消失。</string>
     <string name="peers_close">关闭</string>
+    <string name="peers_seen_now">刚刚</string>
+    <string name="peers_seen_ago">%1$d 秒前</string>
 
     <!-- ADB activation & Notification pairing -->
     <string name="adb_title">激活 SoftAP 发送</string>

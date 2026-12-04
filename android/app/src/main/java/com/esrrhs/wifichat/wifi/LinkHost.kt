@@ -4,9 +4,12 @@ import wifichat.wifichat.Host
 
 /**
  * The host surface the service actually uses: the Go [Host] plus lifecycle helpers.
- * Two backends implement it — [AndroidWifiHost] (SoftAP SSID broadcast) and
- * [WifiAwareHost] (Wi-Fi Aware publish/subscribe, the only path that still works on
- * Android 17 where the system refuses shell SoftAP control).
+ * Three backends implement it — [AndroidWifiHost] (SoftAP SSID broadcast),
+ * [WifiAwareHost] (Wi-Fi Aware publish/subscribe, the production path on
+ * Android 17 where the system refuses shell SoftAP control), and
+ * [MockLinkHost] (optional TCP broker), [FolderLinkHost] (shared-folder
+ * mock radio used by the two-emulator path, 255-byte frames), and
+ * [TcpLinkHost] (self-hosted boardsrv TCP server).
  */
 interface LinkHost : Host {
     fun canTransmit(): Boolean
@@ -19,4 +22,8 @@ interface LinkHost : Host {
      * accepts up to 255, which carries ~9x more payload per frame.
      */
     fun frameLen(): Int = 32
+
+    /** JSON array of currently visible boards for the Boards tab. */
+    fun listBoardsJson(): String = "[]"
 }
+

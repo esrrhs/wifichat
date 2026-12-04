@@ -28,7 +28,9 @@ type EventListener interface {
 	OnChat(nick, peerID, text string, direct, micro bool, unixMs int64)
 	OnFile(nick, peerID, fileName, savedPath, sha256 string, size int, direct bool)
 	OnPeer(nick, peerID, sas string, signal int)
-	OnProgress(direction, label string, doneGens, totalGens, bytes int, bps float64, complete bool)
+	// OnPeerLost is called when a neighbor is dropped after PeerTTL without a fresh frame.
+	OnPeerLost(nick, peerID string)
+	OnProgress(direction, label string, doneGens, totalGens, bytes, totalBytes int, bps float64, complete bool)
 	OnEvent(msg string)
 }
 

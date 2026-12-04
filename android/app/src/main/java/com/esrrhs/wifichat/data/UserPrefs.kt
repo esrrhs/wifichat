@@ -17,11 +17,16 @@ data class ChatPrefs(
     val rxOnly: Boolean = false,
     val prefix: String = "",
     val language: String = LANG_SYSTEM,
+    val transport: String = TRANSPORT_WIFI,
+    val tcpServer: String = "",
+    val tcpRoom: String = "lobby",
 ) {
     companion object {
         const val LANG_SYSTEM = "system"
         const val LANG_ZH = "zh"
         const val LANG_EN = "en"
+        const val TRANSPORT_WIFI = "wifi"
+        const val TRANSPORT_TCP = "tcp"
     }
 }
 
@@ -32,6 +37,9 @@ class UserPrefs(private val context: Context) {
     private val rxOnlyKey = booleanPreferencesKey("rx_only")
     private val prefixKey = stringPreferencesKey("prefix")
     private val languageKey = stringPreferencesKey("language")
+    private val transportKey = stringPreferencesKey("transport")
+    private val tcpServerKey = stringPreferencesKey("tcp_server")
+    private val tcpRoomKey = stringPreferencesKey("tcp_room")
 
     val flow: Flow<ChatPrefs> = context.dataStore.data.map { p ->
         ChatPrefs(
@@ -41,6 +49,9 @@ class UserPrefs(private val context: Context) {
             rxOnly = p[rxOnlyKey] ?: false,
             prefix = p[prefixKey].orEmpty(),
             language = p[languageKey] ?: ChatPrefs.LANG_SYSTEM,
+            transport = p[transportKey] ?: ChatPrefs.TRANSPORT_WIFI,
+            tcpServer = p[tcpServerKey].orEmpty(),
+            tcpRoom = p[tcpRoomKey] ?: "lobby",
         )
     }
 
@@ -53,6 +64,9 @@ class UserPrefs(private val context: Context) {
                 rxOnly = prefs[rxOnlyKey] ?: false,
                 prefix = prefs[prefixKey].orEmpty(),
                 language = prefs[languageKey] ?: ChatPrefs.LANG_SYSTEM,
+                transport = prefs[transportKey] ?: ChatPrefs.TRANSPORT_WIFI,
+                tcpServer = prefs[tcpServerKey].orEmpty(),
+                tcpRoom = prefs[tcpRoomKey] ?: "lobby",
             )
             val next = transform(cur)
             prefs[nickKey] = next.nick
@@ -61,6 +75,9 @@ class UserPrefs(private val context: Context) {
             prefs[rxOnlyKey] = next.rxOnly
             prefs[prefixKey] = next.prefix
             prefs[languageKey] = next.language
+            prefs[transportKey] = next.transport
+            prefs[tcpServerKey] = next.tcpServer
+            prefs[tcpRoomKey] = next.tcpRoom
         }
     }
 }

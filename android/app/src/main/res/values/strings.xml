@@ -9,6 +9,7 @@
     <string name="tab_public">Public</string>
     <string name="tab_room">Room</string>
     <string name="tab_dm">DM</string>
+    <string name="tab_boards">Boards</string>
     <string name="tab_dm_peer">DM · %1$s</string>
     <string name="cd_peers">Peers</string>
     <string name="cd_help">Help</string>
@@ -19,11 +20,14 @@
     <string name="status_idle">Idle</string>
     <string name="status_listening_rx">Listening (RX-only)</string>
     <string name="status_on_air">On air</string>
+    <string name="status_on_air_mock">On air (mock)</string>
+    <string name="status_on_air_tcp">On air (TCP)</string>
     <string name="status_start_failed">Start failed</string>
     <string name="status_peers_tx_rx"> · peers %1$d · tx/rx %2$d/%3$d</string>
     <string name="backend_adb"> · ADB shell</string>
     <string name="backend_shizuku"> · Shizuku</string>
     <string name="backend_aware">Wi-Fi Aware</string>
+    <string name="backend_mock"> · Mock radio</string>
     <string name="backend_rx_only"> · RX-only</string>
 
     <!-- Room & DM bars -->
@@ -35,6 +39,7 @@
     <string name="dm_sas_label">SAS %1$s</string>
 
     <!-- Onboarding & Empty hint -->
+    <string name="banner_mock_radio">Mock radio — frames are relayed over a shared folder (or optional TCP broker), not Wi-Fi Aware. Emulator / lab tests only.</string>
     <string name="banner_rx_with_nick">RX-only · Activate Wireless Debugging to send</string>
     <string name="banner_rx_no_nick">RX-only · Set nickname &amp; activate TX to chat</string>
     <string name="btn_set_nick">Set Nick</string>
@@ -56,6 +61,12 @@
     <string name="cd_retry_file">Retry last file</string>
     <string name="cd_send_file">Send file</string>
     <string name="cd_send">Send</string>
+    <string name="cd_send_image">Send photo</string>
+    <string name="transfer_eta">ETA %1$s</string>
+    <string name="transfer_eta_unknown">ETA —</string>
+    <string name="transfer_progress">%1$s · %2$s</string>
+    <string name="file_too_large">This file is %1$s. The limit is %2$s.</string>
+    <string name="file_receiving">Receiving %1$s</string>
 
     <!-- Help sheet -->
     <string name="help_title">How to use WiFiChat</string>
@@ -86,6 +97,18 @@
     <string name="settings_softap_privilege">SoftAP privilege</string>
     <string name="settings_link_channel">Link channel</string>
     <string name="settings_link_aware">Wi-Fi Aware — no developer options, no wireless debugging, no pairing.</string>
+    <string name="settings_transport">Communication</string>
+    <string name="settings_transport_wifi">Wi-Fi</string>
+    <string name="settings_transport_tcp">TCP server</string>
+    <string name="settings_tcp_server">Board server address</string>
+    <string name="settings_tcp_server_hint">host:port (e.g. 192.168.1.10:7480)</string>
+    <string name="settings_tcp_room">Server room name</string>
+    <string name="settings_tcp_hint">Restart the link after changing the server or room. Chatters occupy a room slot; the Boards tab is only a view of the same connection.</string>
+    <string name="boards_empty">No boards yet. Start the link and they will appear here as they refresh.</string>
+    <string name="boards_own">%1$s (you)</string>
+    <string name="boards_meta">rev %1$d · %2$d bytes</string>
+    <string name="boards_empty_payload">(empty)</string>
+    <string name="settings_link_mock">Mock radio — shared folder, or optional TCP broker (255-byte frames). Not a real Wi-Fi link.</string>
     <string name="privilege_adb_connected">Embedded ADB shell connected</string>
     <string name="privilege_shizuku_ready">External Shizuku authorized</string>
     <string name="privilege_none">Not activated — TX disabled</string>
@@ -94,8 +117,10 @@
 
     <!-- Peers dialog -->
     <string name="peers_title">Nearby peers</string>
-    <string name="peers_empty">No Hello beacons decoded yet. Wait for nearby nodes or disable stealth.</string>
+    <string name="peers_empty">No one nearby right now. Hello heartbeats are sent every 20s; neighbors drop off after about a minute of silence.</string>
     <string name="peers_close">Close</string>
+    <string name="peers_seen_now">just now</string>
+    <string name="peers_seen_ago">%1$ds ago</string>
 
     <!-- ADB activation & Notification pairing -->
     <string name="adb_title">Activate SoftAP TX</string>

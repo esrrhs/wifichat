@@ -15,16 +15,25 @@ import androidx.core.app.NotificationCompat
 import com.esrrhs.wifichat.MainActivity
 import com.esrrhs.wifichat.R
 import com.esrrhs.wifichat.data.ChatHistoryStore
+import com.esrrhs.wifichat.ui.TransferFormat
 import com.esrrhs.wifichat.data.HistoryEntry
 import com.esrrhs.wifichat.wifi.AndroidWifiHost
 import com.esrrhs.wifichat.wifi.LinkHost
+import com.esrrhs.wifichat.wifi.MockAir
+import com.esrrhs.wifichat.wifi.FolderLinkHost
+import com.esrrhs.wifichat.wifi.MockLinkHost
+import com.esrrhs.wifichat.wifi.TcpLinkHost
+import com.esrrhs.wifichat.wifi.BoardList
 import com.esrrhs.wifichat.wifi.WifiAwareHost
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import com.esrrhs.wifichat.wifi.ShizukuShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -60,17 +69,28 @@ class WifiChatService : Service() {
         val doneGens: Long = 0,
         val totalGens: Long = 0,
         val bytes: Long = 0,
+        val totalBytes: Long = 0,
         val bytesPerSec: Double = 0.0,
         val complete: Boolean = false,
     ) {
         enum class Kind { CHAT, FILE, SYSTEM, PROGRESS }
     }
 
+    data class BoardRow(
+        val id: String,
+        val hex: String,
+        val rev: Long = 0,
+        val own: Boolean = false,
+        val signal: Int = 0,
+        val updatedAt: Long = System.currentTimeMillis(),
+    )
+
     data class PeerRow(
         val nick: String,
         val peerId: String,
         val sas: String,
         val signal: Int,
+        val ageMs: Long = 0,
     )
 
     data class LinkState(
@@ -88,10 +108,22 @@ class WifiChatService : Service() {
         val statusText: String = "Idle",
         val sending: Boolean = false,
         val canRetryFile: Boolean = false,
+        val mocked: Boolean = false,
+        val transport: String = "wifi",
+        val tcpServer: String = "",
+        val tcpRoom: String = "",
+        val boards: List<BoardRow> = emptyList(),
+        val transferDirection: String = "",
+        val transferLabel: String = "",
+        val transferBytes: Long = 0,
+        val transferTotalBytes: Long = 0,
+        val transferBytesPerSec: Double = 0.0,
+        val transferComplete: Boolean = true,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var startJob: kotlinx.coroutines.Job? = null
+    private var startJob: Job? = null
+    private var watchJob: Job? = null
     private val hostRef = AtomicReference<LinkHost?>(null)
     private val sessionRef = AtomicReference<Session?>(null)
     private val history by lazy { ChatHistoryStore(applicationContext) }
@@ -111,6 +143,7 @@ class WifiChatService : Service() {
     private var lineSeq = 0L
     private var lastFilePath: String? = null
     private var lastFilePeer: String? = null
+    private var pendingFileLineId: Long? = null
 
     private val listener = object : EventListener {
         override fun onChat(
@@ -147,7 +180,7 @@ class WifiChatService : Service() {
             size: Long,
             direct: Boolean,
         ) {
-            append(
+            upsertFileLine(
                 ChatLine(
                     id = nextId(),
                     kind = ChatLine.Kind.FILE,
@@ -156,15 +189,25 @@ class WifiChatService : Service() {
                     text = fileName.orEmpty(),
                     path = savedPath.orEmpty(),
                     size = size,
+                    bytes = size,
+                    totalBytes = size,
+                    complete = true,
                     direct = direct,
                     isOpenChannel = _state.value.openChannel,
                     targetPeer = if (direct) peerID.orEmpty() else "",
                 ),
+                incoming = true,
             )
+            clearTransferIfMatching("file:" + fileName.orEmpty())
             refreshStatus()
         }
 
         override fun onPeer(nick: String?, peerID: String?, sas: String?, signal: Long) {
+            refreshPeers()
+            refreshStatus()
+        }
+
+        override fun onPeerLost(nick: String?, peerID: String?) {
             refreshPeers()
             refreshStatus()
         }
@@ -175,16 +218,23 @@ class WifiChatService : Service() {
             doneGens: Long,
             totalGens: Long,
             bytes: Long,
+            totalBytes: Long,
             bps: Double,
             complete: Boolean,
         ) {
-            val msg = "%s %s  gen %d/%d  %.0f B/s".format(
-                direction.orEmpty().uppercase(),
-                label.orEmpty(),
-                doneGens,
-                totalGens,
-                bps,
+            val dir = direction.orEmpty()
+            val name = label.orEmpty()
+            val txDone = complete && dir.equals("tx", ignoreCase = true)
+            _state.value = _state.value.copy(
+                transferDirection = dir,
+                transferLabel = name,
+                transferBytes = bytes,
+                transferTotalBytes = totalBytes,
+                transferBytesPerSec = bps,
+                transferComplete = complete,
+                sending = if (txDone) false else _state.value.sending,
             )
+            val msg = "%s %s".format(dir.uppercase(), name)
             append(
                 ChatLine(
                     id = nextId(),
@@ -193,11 +243,16 @@ class WifiChatService : Service() {
                     doneGens = doneGens,
                     totalGens = totalGens,
                     bytes = bytes,
+                    totalBytes = totalBytes,
                     bytesPerSec = bps,
                     complete = complete,
+                    isOpenChannel = _state.value.openChannel,
+                    direct = !lastFilePeer.isNullOrBlank() && dir.equals("tx", ignoreCase = true),
+                    targetPeer = if (dir.equals("tx", ignoreCase = true)) lastFilePeer.orEmpty() else "",
                 ),
                 coalesceProgress = true,
             )
+            applyProgressToFileLine(name, bytes, totalBytes, bps, complete, incoming = dir.equals("rx", ignoreCase = true))
         }
 
         override fun onEvent(msg: String?) {
@@ -238,9 +293,32 @@ class WifiChatService : Service() {
                 val stealth = intent.getBooleanExtra(EXTRA_STEALTH, false)
                 val rxOnly = intent.getBooleanExtra(EXTRA_RX_ONLY, false)
                 val prefix = intent.getStringExtra(EXTRA_PREFIX).orEmpty()
+                val transport = intent.getStringExtra(EXTRA_TRANSPORT).orEmpty().ifBlank { "wifi" }
+                val tcpServer = intent.getStringExtra(EXTRA_TCP_SERVER).orEmpty()
+                val tcpRoom = intent.getStringExtra(EXTRA_TCP_ROOM).orEmpty().ifBlank { "lobby" }
+                if (intent.getBooleanExtra(EXTRA_MOCK, MockAir.enabled)) {
+                    MockAir.enable(
+                        brokerAddr = intent.getStringExtra(EXTRA_MOCK_BROKER) ?: MockAir.broker,
+                        dir = intent.getStringExtra(EXTRA_MOCK_DIR),
+                        peerId = intent.getStringExtra(EXTRA_MOCK_ID),
+                    )
+                }
                 startJob?.cancel()
                 startJob = scope.launch {
-                    startLink(nick, key, stealth, rxOnly, prefix)
+                    startLink(nick, key, stealth, rxOnly, prefix, transport, tcpServer, tcpRoom)
+                }
+            }
+            ACTION_MOCK_SEND -> {
+                if (MockAir.enabled || _state.value.mocked) {
+                    val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+                    if (text.isNotBlank()) sendText(text)
+                }
+            }
+            ACTION_MOCK_SEND_FILE -> {
+                if (MockAir.enabled || _state.value.mocked) {
+                    val path = intent.getStringExtra(EXTRA_FILE).orEmpty()
+                    val peer = intent.getStringExtra(EXTRA_PEER)?.ifBlank { null }
+                    if (path.isNotBlank()) sendFile(path, peer)
                 }
             }
         }
@@ -262,13 +340,18 @@ class WifiChatService : Service() {
         stealth: Boolean,
         rxOnlyIn: Boolean,
         prefix: String,
+        transport: String = "wifi",
+        tcpServer: String = "",
+        tcpRoom: String = "lobby",
     ) {
         stopLink()
         try {
+            val mock = MockAir.enabled
+            val useTcp = !mock && transport == "tcp"
             // Wi-Fi Aware needs neither root nor a shell, and it is the only transmit path
             // Android 17 still allows — don't pay for an ADB handshake when it is available.
-            val aware = WifiAwareHost.isSupported(this@WifiChatService)
-            if (!aware) {
+            val aware = !mock && !useTcp && WifiAwareHost.isSupported(this@WifiChatService)
+            if (!mock && !useTcp && !aware) {
                 // Prefer embedded ADB; fall back to external Shizuku if present.
                 val adbReady = withContext(Dispatchers.IO) { PrivilegeShell.ensureReady() }
                 if (!adbReady) {
@@ -278,15 +361,41 @@ class WifiChatService : Service() {
                 }
             }
             val (host, _, rxOnly, _, idJson) = withContext(Dispatchers.Default) {
-                val h: LinkHost = if (aware) {
-                    WifiAwareHost(this@WifiChatService)
-                } else {
-                    AndroidWifiHost(this@WifiChatService)
+                val h: LinkHost = when {
+                    mock && !MockAir.dir.isNullOrBlank() -> {
+                        val id = MockAir.peerId?.takeIf { it.isNotBlank() }
+                            ?: MockAir.nick?.takeIf { it.isNotBlank() }
+                            ?: FolderLinkHost.newPeerId()
+                        FolderLinkHost(java.io.File(MockAir.dir!!), id)
+                    }
+                    mock -> MockLinkHost(MockAir.broker)
+                    useTcp -> TcpLinkHost(
+                        addr = tcpServer.ifBlank { "127.0.0.1:7480" },
+                        room = tcpRoom.ifBlank { "lobby" },
+                    )
+                    aware -> WifiAwareHost(this@WifiChatService)
+                    else -> AndroidWifiHost(this@WifiChatService)
                 }
                 hostRef.set(h)
                 val b = PrivilegeShell.backend()
                 var rx = rxOnlyIn
-                if (!rx && !h.canTransmit()) {
+                if (mock) {
+                    rx = rxOnlyIn
+                    val mockDesc = if (!MockAir.dir.isNullOrBlank()) {
+                        "Mock radio — shared folder ${MockAir.dir}, ${h.frameLen()} B frames. " +
+                            "Each app writes only its own file."
+                    } else {
+                        "Mock radio — TCP relay at ${MockAir.broker}, ${h.frameLen()} B frames. " +
+                            "Not a real Wi-Fi link."
+                    }
+                    append(
+                        ChatLine(
+                            id = nextId(),
+                            kind = ChatLine.Kind.SYSTEM,
+                            text = mockDesc,
+                        ),
+                    )
+                } else if (!rx && !h.canTransmit()) {
                     rx = true
                     append(
                         ChatLine(
@@ -318,13 +427,24 @@ class WifiChatService : Service() {
                     it.setPrefix(prefix)
                     it.setDownloadDir(downloadDir)
                     it.setFrameLen(h.frameLen().toLong())
-                    it.setNoDecoy(aware)
+                    it.setNoDecoy(aware || mock || useTcp)
                 }
 
                 val s = Session(h, cfg, listener)
                 sessionRef.set(s)
                 s.start()
                 val id = JSONObject(s.identityJSON())
+                if (useTcp) {
+                    val tcpHost = h as? TcpLinkHost
+                    append(
+                        ChatLine(
+                            id = nextId(),
+                            kind = ChatLine.Kind.SYSTEM,
+                            text = "TCP board server ${tcpServer.ifBlank { "127.0.0.1:7480" }} room ${tcpRoom.ifBlank { "lobby" }} — " +
+                                "${h.frameLen()} B frames, writers ${tcpHost?.members() ?: 0}/${tcpHost?.maxMembers() ?: 0}.",
+                        ),
+                    )
+                }
                 if (aware && !rx) {
                     // Report what the engine actually negotiated, not what we asked for.
                     val payload = runCatching {
@@ -354,11 +474,32 @@ class WifiChatService : Service() {
                 rxOnly = rxOnly,
                 stealth = stealth,
                 openChannel = key.isBlank(),
-                statusText = if (rxOnly) "Listening (RX-only)" else "On air",
+                statusText = when {
+                    rxOnly -> "Listening (RX-only)"
+                    mock -> "On air (mock)"
+                    useTcp -> "On air (TCP)"
+                    else -> "On air"
+                },
+                mocked = mock,
+                transport = if (useTcp) "tcp" else "wifi",
+                tcpServer = if (useTcp) tcpServer else "",
+                tcpRoom = if (useTcp) tcpRoom else "",
             )
             withContext(Dispatchers.Default) {
                 refreshStatus()
                 refreshPeers()
+                refreshBoards()
+            }
+            watchJob?.cancel()
+            watchJob = scope.launch {
+                while (isActive && sessionRef.get() != null) {
+                    delay(1_000)
+                    withContext(Dispatchers.Default) {
+                        refreshPeers()
+                        refreshStatus()
+                        refreshBoards()
+                    }
+                }
             }
         } catch (t: Throwable) {
             withContext(Dispatchers.Default) {
@@ -385,6 +526,8 @@ class WifiChatService : Service() {
     )
 
     private suspend fun stopLink() {
+        watchJob?.cancel()
+        watchJob = null
         withContext(Dispatchers.Default) {
             sessionRef.getAndSet(null)?.stop()
         }
@@ -450,32 +593,59 @@ class WifiChatService : Service() {
 
     fun sendFile(path: String, peer: String? = null) {
         val session = sessionRef.get() ?: return
+        val file = File(path)
+        val size = if (file.isFile) file.length() else 0L
         lastFilePath = path
         lastFilePeer = peer
-        _state.value = _state.value.copy(canRetryFile = File(path).isFile)
+        _state.value = _state.value.copy(canRetryFile = file.isFile)
+        if (size > TransferFormat.MAX_SEND_BYTES) {
+            val msg = "File send failed: ${file.name} is ${TransferFormat.formatBytes(size)}, limit is ${TransferFormat.formatBytes(TransferFormat.MAX_SEND_BYTES)}"
+            append(ChatLine(id = nextId(), kind = ChatLine.Kind.SYSTEM, text = msg))
+            _toast.tryEmit(msg)
+            return
+        }
+        val lineId = nextId()
+        pendingFileLineId = lineId
+        append(
+            ChatLine(
+                id = lineId,
+                kind = ChatLine.Kind.FILE,
+                nick = _state.value.identityNick.ifEmpty { "me" },
+                peerId = _state.value.identityPeerId,
+                text = file.name,
+                direct = !peer.isNullOrBlank(),
+                isOpenChannel = _state.value.openChannel,
+                isMine = true,
+                targetPeer = peer.orEmpty(),
+                path = path,
+                size = size,
+                bytes = 0,
+                totalBytes = size,
+                complete = false,
+            ),
+        )
         scope.launch {
-            _state.value = _state.value.copy(sending = true)
+            _state.value = _state.value.copy(
+                sending = true,
+                transferDirection = "tx",
+                transferLabel = "file:" + file.name,
+                transferBytes = 0,
+                transferTotalBytes = size,
+                transferBytesPerSec = 0.0,
+                transferComplete = false,
+            )
             try {
                 withContext(Dispatchers.IO) {
                     if (peer.isNullOrBlank()) session.sendFile(path)
                     else session.sendDirectFile(peer, path)
                 }
-                append(
-                    ChatLine(
-                        id = nextId(),
-                        kind = ChatLine.Kind.FILE,
-                        nick = _state.value.identityNick.ifEmpty { "me" },
-                        peerId = _state.value.identityPeerId,
-                        text = File(path).name,
-                        direct = !peer.isNullOrBlank(),
-                        isOpenChannel = _state.value.openChannel,
-                        isMine = true,
-                        targetPeer = peer.orEmpty(),
-                        path = path,
-                        size = File(path).length(),
-                    ),
-                )
+                updateLine(lineId) { line ->
+                    line.copy(complete = true, bytes = size, totalBytes = size)
+                }
+                val done = _messages.value.firstOrNull { it.id == lineId }
+                if (done != null) history.append(done.toHistoryEntry())
             } catch (t: Throwable) {
+                updateLine(lineId) { line -> line.copy(complete = true) }
                 append(
                     ChatLine(
                         id = nextId(),
@@ -484,7 +654,8 @@ class WifiChatService : Service() {
                     ),
                 )
             } finally {
-                _state.value = _state.value.copy(sending = false)
+                if (pendingFileLineId == lineId) pendingFileLineId = null
+                _state.value = _state.value.copy(sending = false, transferComplete = true)
                 refreshStatus()
             }
         }
@@ -547,6 +718,30 @@ class WifiChatService : Service() {
         }
     }
 
+    private fun refreshBoards() {
+        val host = hostRef.get() ?: return
+        try {
+            val arr = org.json.JSONArray(host.listBoardsJson())
+            val rows = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        BoardRow(
+                            id = o.optString("id").ifBlank { o.optString("bssid") },
+                            hex = o.optString("hex"),
+                            rev = o.optLong("rev"),
+                            own = o.optBoolean("own"),
+                            signal = o.optInt("signal"),
+                        ),
+                    )
+                }
+            }
+            _state.value = _state.value.copy(boards = rows)
+        } catch (t: Throwable) {
+            Log.w(TAG, "boards parse failed", t)
+        }
+    }
+
     private fun refreshStatus() {
         val session = sessionRef.get() ?: return
         try {
@@ -584,6 +779,7 @@ class WifiChatService : Service() {
                             peerId = o.optString("peerId"),
                             sas = o.optString("sas"),
                             signal = o.optInt("signal"),
+                            ageMs = o.optLong("ageMs"),
                         ),
                     )
                 }
@@ -594,8 +790,105 @@ class WifiChatService : Service() {
         }
     }
 
+
+    private fun fileLabelName(label: String): String {
+        val raw = label.trim()
+        return if (raw.startsWith("file:", ignoreCase = true)) raw.substring(5) else raw
+    }
+
+    private fun sameFileName(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        val left = a.substringAfterLast('/').substringAfterLast('\\')
+        val right = b.substringAfterLast('/').substringAfterLast('\\')
+        return left.equals(right, ignoreCase = true)
+    }
+
+    private fun updateLine(id: Long, transform: (ChatLine) -> ChatLine) {
+        _messages.update { prev ->
+            val idx = prev.indexOfFirst { it.id == id }
+            if (idx < 0) prev
+            else prev.toMutableList().also { it[idx] = transform(it[idx]) }
+        }
+    }
+
+    private fun upsertFileLine(line: ChatLine, incoming: Boolean) {
+        val existingId = _messages.value.lastOrNull { cur ->
+            cur.kind == ChatLine.Kind.FILE &&
+                sameFileName(cur.text, line.text) &&
+                cur.direct == line.direct &&
+                !cur.complete &&
+                if (incoming) !cur.isMine else cur.isMine
+        }?.id
+        if (existingId != null) {
+            updateLine(existingId) { cur ->
+                line.copy(id = cur.id, isMine = cur.isMine, timeMs = cur.timeMs)
+            }
+            if (line.complete && incoming) {
+                val done = _messages.value.firstOrNull { it.id == existingId } ?: line
+                history.append(done.toHistoryEntry())
+            }
+        } else {
+            append(line)
+        }
+    }
+
+    private fun applyProgressToFileLine(
+        label: String,
+        bytes: Long,
+        totalBytes: Long,
+        bps: Double,
+        complete: Boolean,
+        incoming: Boolean,
+    ) {
+        val name = fileLabelName(label)
+        if (name.isBlank() || name.startsWith("xfer:", ignoreCase = true) || name == "text" || name == "hello") {
+            return
+        }
+        val existing = _messages.value.lastOrNull { cur ->
+            cur.kind == ChatLine.Kind.FILE &&
+                sameFileName(cur.text, name) &&
+                if (incoming) !cur.isMine else cur.isMine
+        }
+        if (existing != null) {
+            if (existing.complete && existing.bytes >= existing.size && existing.size > 0) return
+            updateLine(existing.id) { cur ->
+                cur.copy(
+                    bytes = bytes,
+                    totalBytes = if (totalBytes > 0) totalBytes else cur.totalBytes,
+                    bytesPerSec = bps,
+                    complete = if (incoming) cur.complete else (complete || cur.complete),
+                    size = if (cur.size <= 0 && totalBytes > 0) totalBytes else cur.size,
+                )
+            }
+            return
+        }
+        if (incoming && !complete) {
+            upsertFileLine(
+                ChatLine(
+                    id = nextId(),
+                    kind = ChatLine.Kind.FILE,
+                    text = name,
+                    size = totalBytes,
+                    bytes = bytes,
+                    totalBytes = totalBytes,
+                    bytesPerSec = bps,
+                    complete = false,
+                    isOpenChannel = _state.value.openChannel,
+                ),
+                incoming = true,
+            )
+        }
+    }
+
+    private fun clearTransferIfMatching(label: String) {
+        val cur = _state.value
+        if (cur.transferLabel == label || fileLabelName(cur.transferLabel) == fileLabelName(label)) {
+            _state.value = cur.copy(transferComplete = true)
+        }
+    }
+
     private fun append(line: ChatLine, coalesceProgress: Boolean = false) {
-        if (line.kind == ChatLine.Kind.CHAT || line.kind == ChatLine.Kind.FILE) {
+        if (line.kind == ChatLine.Kind.CHAT || (line.kind == ChatLine.Kind.FILE && line.complete && !line.isMine)) {
             history.append(line.toHistoryEntry())
         }
         _messages.update { prev ->
@@ -688,11 +981,23 @@ class WifiChatService : Service() {
 
         const val ACTION_START = "com.esrrhs.wifichat.START"
         const val ACTION_STOP = "com.esrrhs.wifichat.STOP"
+        const val ACTION_MOCK_SEND = "com.esrrhs.wifichat.MOCK_SEND"
+        const val ACTION_MOCK_SEND_FILE = "com.esrrhs.wifichat.MOCK_SEND_FILE"
         const val EXTRA_NICK = "nick"
         const val EXTRA_KEY = "key"
         const val EXTRA_STEALTH = "stealth"
         const val EXTRA_RX_ONLY = "rx_only"
         const val EXTRA_PREFIX = "prefix"
+        const val EXTRA_MOCK = "mock"
+        const val EXTRA_MOCK_BROKER = "mock_broker"
+        const val EXTRA_MOCK_DIR = "mock_dir"
+        const val EXTRA_MOCK_ID = "mock_id"
+        const val EXTRA_TRANSPORT = "transport"
+        const val EXTRA_TCP_SERVER = "tcp_server"
+        const val EXTRA_TCP_ROOM = "tcp_room"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_FILE = "file"
+        const val EXTRA_PEER = "peer"
 
         @Volatile
         var instance: WifiChatService? = null
@@ -705,6 +1010,13 @@ class WifiChatService : Service() {
             stealth: Boolean,
             rxOnly: Boolean,
             prefix: String,
+            mock: Boolean = MockAir.enabled,
+            mockBroker: String = MockAir.broker,
+            mockDir: String? = MockAir.dir,
+            mockId: String? = MockAir.peerId,
+            transport: String = "wifi",
+            tcpServer: String = "",
+            tcpRoom: String = "lobby",
         ): Boolean {
             val i = Intent(context, WifiChatService::class.java).apply {
                 action = ACTION_START
@@ -713,6 +1025,15 @@ class WifiChatService : Service() {
                 putExtra(EXTRA_STEALTH, stealth)
                 putExtra(EXTRA_RX_ONLY, rxOnly)
                 putExtra(EXTRA_PREFIX, prefix)
+                putExtra(EXTRA_TRANSPORT, transport)
+                putExtra(EXTRA_TCP_SERVER, tcpServer)
+                putExtra(EXTRA_TCP_ROOM, tcpRoom)
+                if (mock) {
+                    putExtra(EXTRA_MOCK, true)
+                    putExtra(EXTRA_MOCK_BROKER, mockBroker)
+                    if (mockDir != null) putExtra(EXTRA_MOCK_DIR, mockDir)
+                    if (mockId != null) putExtra(EXTRA_MOCK_ID, mockId)
+                }
             }
             return startSafely(context, i)
         }

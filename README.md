@@ -10,9 +10,9 @@
 > **Disclaimer.** This project is intended only for network protocol research, wireless/beacon protocol research and offline communication testing, and diagnostics in environments you are authorized to operate. Do not use it in any way that violates local laws or regulations or accesses networks without authorization. The authors accept no liability for misuse.
 
 
-**WiFiChat** is an anonymous, zero-association nearby communication tool that transmits **encrypted text messages** and **binary files** purely by modulating **32-byte Wi-Fi hotspot names (SSIDs)** and scanning nearby 802.11 beacons.
+**WiFiChat** is an anonymous communication tool that transmits **encrypted text messages** and **binary files** over a **single-writer, broadcast-read board**. The default nearby mode modulates **32-byte Wi-Fi hotspot names (SSIDs)** and only scans 802.11 beacons — clients **never associate**, never obtain IP addresses, and need no Internet, SIM, or server.
 
-Clients **never connect (associate)** to each other's Wi-Fi networks, never obtain IP addresses, never open TCP/UDP sockets, and require zero Internet, SIM cards, or servers.
+The same engine also runs over a **self-hosted TCP board server** (open source, anyone can run one). Each client writes only its own board and reads the others in the room. A web page on the server offers the same chat algorithm as the app, plus a live board view.
 
 ---
 
@@ -172,6 +172,29 @@ Run `./bin/wifichat bench` to measure end-to-end effective rates (including `Cha
 
 ---
 
+## TCP Board Server
+
+The official server is a dumb board relay: it does not decrypt chat and does not hold the room passphrase. It announces the frame length at handshake time. Writers occupy a per-room member cap; the board-display page joins as a **viewer** and does **not** take a slot. Web chat and the Android/CLI clients join as **writers** and use the **same** Go engine, crypto, and framing (the browser loads it as WebAssembly).
+
+```bash
+# Build the server (also compiles the web WASM engine)
+make boardsrv
+./bin/boardsrv -listen :7480 -frame-len 255 -max-members 16
+
+# Or:
+./bin/wifichat serve --listen :7480 --frame-len 255 --max-members 16
+```
+
+Then:
+
+* Open `http://<host>:7480/` (or `http://<host>:7480/r/lobby`) in a browser. One tab is **chat** (same algorithm as the app); the other is a **live board** grid that refreshes as writers publish.
+* CLI: `./bin/wifichat -d tcp --server 127.0.0.1:7480 --room lobby -k "my-room-secret"`
+* Android: Settings → **Communication** → **TCP server**, enter `host:port` and the server room name, then restart the link. The app also has a **Boards** tab that lists every current board and refreshes about once a second.
+
+The line protocol is documented in `pkg/boardsrv`: `JOIN <room> <id> writer|viewer`, then `SET <base64>` to overwrite your board; the server pushes `BOARD` / `GONE` / `INFO`. TCP and WebSocket share the same port (HTTP is detected from the first bytes).
+
+Developers can plug in any other single-writer broadcast-read medium by implementing `pkg/board.Board` (Wi-Fi drivers and the TCP client both do). Hardware or a shared folder can sit behind the same interface; the engine never talks to TCP or Wi-Fi directly.
+
 ## Build & Test
 
 Requires Go 1.26+:
@@ -247,16 +270,20 @@ sudo ./bin/wifichat -d hostapd --iface wlan0 --scan-iface wlan1 --slots 8 --enco
 ## Project Layout
 
 ```text
-cmd/wifichat/   CLI entry point & subcommands (chat, send, sendfile, recv, scan, bench, drivers)
+cmd/wifichat/   CLI entry point & subcommands (chat, send, sendfile, recv, scan, bench, drivers, serve)
+cmd/boardsrv/   Self-hosted TCP+HTTP board server (web chat + board view)
+cmd/webwasm/    Browser build of the same Go engine (embedded by boardsrv)
+pkg/board/      Single-writer, broadcast-read carrier interface
+pkg/boardsrv/   Official board server, TCP/WebSocket client, and embedded web UI
 pkg/ssid/       Base91 (26B/32-char ASCII) & Raw32 SSID codecs, prefix & decoy helpers
 pkg/fec/        GF(256) arithmetic & systematic Cauchy MDS fountain encoder/decoder
 pkg/crypto/     RAM-only X25519 identity, Argon2id+HKDF keys, SIV frame MAC, ChaCha20-Poly1305
 pkg/protocol/   Compact Data/Ack/Micro wire frames & compressed Text/File/Hello envelopes
-pkg/wifi/       Drivers: Linux hostapd/iw, nmcli, Android, macOS, Windows, custom cmd, sim
+pkg/wifi/       Drivers: Linux hostapd/iw, nmcli, Android, macOS, Windows, custom cmd, sim (also board.Board)
 pkg/engine/     Multi-slot fountain scheduler, sliding-window ARQ, deduplication, file writer
 pkg/cli/        Interactive console, one-shot CLI handlers & throughput simulator
 mobile/         gomobile bind API (Session + Host bridge for Android)
-android/        Jetpack Compose phone app + embedded ADB SoftAP TX runtime
+android/        Jetpack Compose phone app (Wi-Fi or TCP server, plus a Boards tab)
 ```
 
 ---

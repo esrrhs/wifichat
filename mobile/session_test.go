@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"wifichat/pkg/mockair"
 )
 
 type memHost struct {
@@ -40,8 +41,8 @@ func (h *memHost) ScanJSON() (string, error) {
 func (h *memHost) RotateMAC() error { return nil }
 
 type memListener struct {
-	mu    sync.Mutex
-	chats int
+	mu     sync.Mutex
+	chats  int
 	events []string
 }
 
@@ -53,7 +54,8 @@ func (l *memListener) OnChat(nick, peerID, text string, direct, micro bool, unix
 func (l *memListener) OnFile(nick, peerID, fileName, savedPath, sha256 string, size int, direct bool) {
 }
 func (l *memListener) OnPeer(nick, peerID, sas string, signal int) {}
-func (l *memListener) OnProgress(direction, label string, doneGens, totalGens, bytes int, bps float64, complete bool) {
+func (l *memListener) OnPeerLost(nick, peerID string)              {}
+func (l *memListener) OnProgress(direction, label string, doneGens, totalGens, bytes, totalBytes int, bps float64, complete bool) {
 }
 func (l *memListener) OnEvent(msg string) {
 	l.mu.Lock()
@@ -143,3 +145,63 @@ func (h *pairHost) ScanJSON() (string, error) {
 }
 
 func (h *pairHost) RotateMAC() error { return nil }
+
+func TestSessionMockAirRoundTrip255(t *testing.T) {
+	s, err := mockair.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetLogger(func(string, ...any) {})
+	go func() { _ = s.Serve() }()
+	t.Cleanup(func() { _ = s.Close() })
+
+	h1, err := mockair.Dial(s.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h1.Close()
+	h2, err := mockair.Dial(s.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+
+	dir := t.TempDir()
+	l1 := &memListener{}
+	l2 := &memListener{}
+	s1, err := NewSession(h1, &SessionConfig{
+		Nick: "alice", FrameLen: 255, NoDecoy: true,
+		DownloadDir: filepath.Join(dir, "dl1"),
+	}, l1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := NewSession(h2, &SessionConfig{
+		Nick: "bob", FrameLen: 255, NoDecoy: true,
+		DownloadDir: filepath.Join(dir, "dl2"),
+	}, l2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s1.Stop()
+	if err := s2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Stop()
+
+	deadline := time.Now().Add(40 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = s1.SendText("hello-mock-session")
+		l2.mu.Lock()
+		n := l2.chats
+		l2.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("session message was not received over mockair (FrameLen=255)")
+}

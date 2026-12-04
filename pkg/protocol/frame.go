@@ -14,16 +14,22 @@ import (
 	"wifichat/pkg/fec"
 )
 
+// FrameType is the datagram/coding ("IP-like") layer: fountain shards,
+// fountain ACKs, compact micro datagrams, and compact control frames.
+// Reliability PDUs (MsgID, GapReq, Hello latest/oldest, CumAck) are
+// encoded as envelopes or as a 1-frame Ctrl/Micro datagram; they are
+// not a substitute for this layer.
 type FrameType uint8
 
 const (
 	FrameData  FrameType = 0
 	FrameAck   FrameType = 1
 	FrameMicro FrameType = 3
+	// FrameCtrl is defined in ctrl.go (value 2).
 
 	DataHeaderSize = 6
 	AckBodyMinSize = 14
-	MicroOverhead  = 11
+	MicroOverhead  = 15 // type+len, sender(2), salt(4), msgID(2), epoch(2), mac(4)
 
 	AckFlagComplete uint8 = 0x01
 	AckFlagMicro    uint8 = 0x02
@@ -32,9 +38,9 @@ const (
 )
 
 var (
-	ErrBadFrame    = errors.New("protocol: malformed frame body")
-	ErrTooLong     = errors.New("protocol: message does not fit in micro frame")
-	ErrNotUTF8     = errors.New("protocol: micro message is not valid UTF-8")
+	ErrBadFrame = errors.New("protocol: malformed frame body")
+	ErrTooLong  = errors.New("protocol: message does not fit in micro frame")
+	ErrNotUTF8  = errors.New("protocol: micro message is not valid UTF-8")
 )
 
 // DataFrame carries one systematic or Cauchy GF(256) MDS chunk of a transfer generation.
@@ -63,6 +69,8 @@ type MicroFrame struct {
 	SenderShort [2]byte
 	Nonce       [4]byte
 	MicroID     uint16
+	MsgID       uint16 // reliability-layer MsgID of this compact KindText PDU
+	Epoch       uint16
 	Text        string
 }
 
@@ -121,7 +129,9 @@ func EncodeAckBody(a AckFrame, bodySize int) ([]byte, error) {
 }
 
 // TryEncodeMicroBody attempts to fit a broadcast text message into a single SSID body.
-func TryEncodeMicroBody(ck *crypto.ChannelKeys, sender crypto.PeerID, salt [4]byte, text string, bodySize int) (body []byte, microID uint16, ok bool) {
+// msgID is the sender's logical message sequence (do not increment on re-hold).
+// epoch is the sender's reliability session (0 only for tests of legacy peers).
+func TryEncodeMicroBody(ck *crypto.ChannelKeys, sender crypto.PeerID, salt [4]byte, text string, bodySize int, msgID, epoch uint16) (body []byte, microID uint16, ok bool) {
 	maxPayload := bodySize - MicroOverhead
 	if maxPayload <= 0 || text == "" {
 		return nil, 0, false
@@ -141,27 +151,29 @@ func TryEncodeMicroBody(ck *crypto.ChannelKeys, sender crypto.PeerID, salt [4]by
 		return nil, 0, false
 	}
 
-	var hdr7 [7]byte
+	var hdr [11]byte
 	var compBit uint8
 	if compressed {
 		compBit = 0x20
 	}
-	hdr7[0] = (uint8(FrameMicro) << 6) | compBit | uint8(len(payload)&0x1F)
-	hdr7[1] = sender[0]
-	hdr7[2] = sender[1]
-	copy(hdr7[3:7], salt[:])
+	hdr[0] = (uint8(FrameMicro) << 6) | compBit | uint8(len(payload)&0x1F)
+	hdr[1] = sender[0]
+	hdr[2] = sender[1]
+	copy(hdr[3:7], salt[:])
+	binary.BigEndian.PutUint16(hdr[7:9], msgID)
+	binary.BigEndian.PutUint16(hdr[9:11], epoch)
 
-	innerMAC, ct, err := ck.SealMicroPayload(hdr7[:], payload)
+	innerMAC, ct, err := ck.SealMicroPayload(hdr[:], payload)
 	if err != nil {
 		return nil, 0, false
 	}
 
 	out := make([]byte, bodySize)
-	copy(out[0:7], hdr7[:])
-	copy(out[7:11], innerMAC[:])
-	copy(out[11:11+len(ct)], ct)
-	if 11+len(ct) < bodySize {
-		_, _ = rand.Read(out[11+len(ct):])
+	copy(out[0:11], hdr[:])
+	copy(out[11:15], innerMAC[:])
+	copy(out[15:15+len(ct)], ct)
+	if 15+len(ct) < bodySize {
+		_, _ = rand.Read(out[15+len(ct):])
 	}
 	mID := binary.BigEndian.Uint16(salt[0:2]) ^ binary.BigEndian.Uint16(salt[2:4])
 	return out, mID, true
@@ -173,10 +185,11 @@ type ParsedFrame struct {
 	Data  *DataFrame
 	Ack   *AckFrame
 	Micro *MicroFrame
+	Ctrl  *CtrlFrame
 }
 
 func DecodeBody(ck *crypto.ChannelKeys, body []byte) (ParsedFrame, error) {
-	if len(body) < DataHeaderSize+4 {
+	if len(body) < 6 {
 		return ParsedFrame{}, ErrBadFrame
 	}
 	ft := FrameType(body[0] >> 6)
@@ -230,12 +243,12 @@ func DecodeBody(ck *crypto.ChannelKeys, body []byte) (ParsedFrame, error) {
 		}
 		compressed := (body[0] & 0x20) != 0
 		plen := int(body[0] & 0x1F)
-		if 11+plen > len(body) {
+		if MicroOverhead+plen > len(body) {
 			return ParsedFrame{}, ErrBadFrame
 		}
 		var mac [4]byte
-		copy(mac[:], body[7:11])
-		pt, err := ck.OpenMicroPayload(body[0:7], mac, body[11:11+plen])
+		copy(mac[:], body[11:15])
+		pt, err := ck.OpenMicroPayload(body[0:11], mac, body[15:15+plen])
 		if err != nil {
 			return ParsedFrame{}, err
 		}
@@ -259,9 +272,23 @@ func DecodeBody(ck *crypto.ChannelKeys, body []byte) (ParsedFrame, error) {
 				SenderShort: short2,
 				Nonce:       nonce4,
 				MicroID:     mID,
+				MsgID:       binary.BigEndian.Uint16(body[7:9]),
+				Epoch:       binary.BigEndian.Uint16(body[9:11]),
 				Text:        string(pt),
 			},
 		}, nil
+
+	case FrameCtrl:
+		cf, _, err := parseCtrlHeader(body)
+		if err != nil {
+			return ParsedFrame{}, err
+		}
+		if !cf.Direct {
+			if err := openBroadcastCtrlFrame(ck, cf); err != nil {
+				return ParsedFrame{}, err
+			}
+		}
+		return ParsedFrame{Type: FrameCtrl, Ctrl: cf}, nil
 
 	default:
 		return ParsedFrame{}, ErrBadFrame

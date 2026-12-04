@@ -1,5 +1,6 @@
 package com.esrrhs.wifichat.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -44,6 +47,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,11 +65,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -78,6 +85,10 @@ import com.esrrhs.wifichat.R
 import com.esrrhs.wifichat.data.ChatPrefs
 import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.PrivilegeShell
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,6 +98,7 @@ import java.util.Locale
 fun ChatScreen(
     vm: ChatViewModel,
     onPickFile: () -> Unit,
+    onPickImage: () -> Unit,
     onRequestPermissions: () -> Unit,
 ) {
     val link by vm.link.collectAsStateWithLifecycle()
@@ -126,7 +138,8 @@ fun ChatScreen(
                     (!it.direct && !it.isOpenChannel)
             }
             ChatTab.DM -> messages.filter {
-                it.direct && (dmPeerId == null || it.targetPeer == dmPeerId || it.peerId == dmPeerId)
+                it.kind == WifiChatService.ChatLine.Kind.PROGRESS ||
+                    (it.direct && (dmPeerId == null || it.targetPeer == dmPeerId || it.peerId == dmPeerId))
             }
         }
     }
@@ -189,6 +202,23 @@ fun ChatScreen(
                 onRotate = { vm.rotate() },
             )
 
+            if (link.mocked) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF5A3A00),
+                ) {
+                    Text(
+                        text = stringResource(R.string.banner_mock_radio),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFFFE08A),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
             SecondaryTabRow(
                 selectedTabIndex = activeTab.ordinal,
                 containerColor = Color.Transparent,
@@ -219,6 +249,11 @@ fun ChatScreen(
                         )
                     },
                 )
+                Tab(
+                    selected = activeTab == ChatTab.BOARDS,
+                    onClick = { vm.selectTab(ChatTab.BOARDS) },
+                    text = { Text(stringResource(R.string.tab_boards)) },
+                )
             }
 
             if (activeTab == ChatTab.ROOM) {
@@ -236,7 +271,14 @@ fun ChatScreen(
                 )
             }
 
-            LazyColumn(
+            if (activeTab == ChatTab.BOARDS) {
+                BoardGrid(
+                    boards = link.boards,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
@@ -278,10 +320,13 @@ fun ChatScreen(
                 (activeTab != ChatTab.ROOM || prefs.key.isNotBlank()) &&
                 (activeTab != ChatTab.DM || dmPeerId != null)
 
-            Composer(
+            TransferStatusBar(link = link)
+
+            if (activeTab != ChatTab.BOARDS) Composer(
                 draft = draft,
                 enabled = canSendHere,
                 sending = link.sending,
+                onAttachImage = onPickImage,
                 placeholderText = when {
                     link.sending -> stringResource(R.string.composer_sending)
                     !link.running -> stringResource(R.string.composer_offline)
@@ -308,8 +353,12 @@ fun ChatScreen(
             rxOnly = prefs.rxOnly,
             prefix = prefs.prefix,
             language = prefs.language,
+            transport = prefs.transport,
+            tcpServer = prefs.tcpServer,
+            tcpRoom = prefs.tcpRoom,
             privilege = privilege,
             canTransmit = link.canTransmit,
+            mocked = link.mocked,
             onDismiss = { showSettings = false },
             onSaveNick = { vm.applyNick(it) },
             onSaveKey = { vm.applyKey(it) },
@@ -317,6 +366,9 @@ fun ChatScreen(
             onRxOnly = { vm.savePrefs { p -> p.copy(rxOnly = it) } },
             onPrefix = { vm.savePrefs { p -> p.copy(prefix = it) } },
             onLanguage = { vm.applyLanguage(it) },
+            onTransport = { tr -> vm.savePrefs { p -> p.copy(transport = tr) } },
+            onTcpServer = { addr -> vm.savePrefs { p -> p.copy(tcpServer = addr) } },
+            onTcpRoom = { room -> vm.savePrefs { p -> p.copy(tcpRoom = room) } },
             onActivateAdb = {
                 showSettings = false
                 showAdbActivate = true
@@ -438,6 +490,8 @@ private fun TopBar(
                     )
                     val statusLabel = when (link.statusText) {
                         "Listening (RX-only)" -> stringResource(R.string.status_listening_rx)
+                        "On air (mock)" -> stringResource(R.string.status_on_air_mock)
+                        "On air (TCP)" -> stringResource(R.string.status_on_air_tcp)
                         "On air" -> stringResource(R.string.status_on_air)
                         "Start failed" -> stringResource(R.string.status_start_failed)
                         "Idle" -> stringResource(R.string.status_idle)
@@ -449,6 +503,7 @@ private fun TopBar(
                         ""
                     }
                     val backendText = when {
+                        link.mocked -> stringResource(R.string.backend_mock)
                         // Wi-Fi Aware needs no shell at all — don't label it RX-only just because
                         // ADB/Shizuku are idle.
                         privilege == PrivilegeShell.Backend.ADB -> stringResource(R.string.backend_adb)
@@ -567,7 +622,7 @@ private fun DmHeaderBar(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "${p.nick} (#${p.peerId.take(4)})",
+                                "${p.nick} (#${p.peerId.take(4)})  ${peerSeenLabel(p.ageMs)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f),
@@ -672,19 +727,45 @@ private fun MessageBubble(
     }
     when (line.kind) {
         WifiChatService.ChatLine.Kind.SYSTEM, WifiChatService.ChatLine.Kind.PROGRESS -> {
+            val total = if (line.totalBytes > 0) line.totalBytes else line.size
+            val done = line.bytes
+            val remain = if (total > done) total - done else 0L
+            val eta = TransferFormat.formatEta(remain, line.bytesPerSec)
+            val etaUnknown = stringResource(R.string.transfer_eta_unknown)
+            val etaKnown = if (eta != null) stringResource(R.string.transfer_eta, eta) else ""
             Text(
                 text = buildString {
                     append("· ")
                     append(time)
                     append("  ")
                     append(line.text)
-                    if (line.kind == WifiChatService.ChatLine.Kind.PROGRESS && line.totalGens > 0) {
-                        append("  ")
-                        append((line.doneGens * 100 / line.totalGens).coerceIn(0, 100))
-                        append('%')
-                        if (line.bytes > 0) {
+                    if (line.kind == WifiChatService.ChatLine.Kind.PROGRESS) {
+                        val pct = when {
+                            total > 0 -> TransferFormat.percent(done, total)
+                            line.totalGens > 0 -> (line.doneGens * 100 / line.totalGens).toInt().coerceIn(0, 100)
+                            else -> -1
+                        }
+                        if (pct >= 0) {
                             append("  ")
-                            append(formatBytes(line.bytes))
+                            append(pct)
+                            append('%')
+                        }
+                        if (total > 0) {
+                            append("  ")
+                            append(TransferFormat.formatBytes(done))
+                            append(" / ")
+                            append(TransferFormat.formatBytes(total))
+                        } else if (done > 0) {
+                            append("  ")
+                            append(TransferFormat.formatBytes(done))
+                        }
+                        append("  ")
+                        append(TransferFormat.formatSpeed(line.bytesPerSec))
+                        append("  ")
+                        if (eta == null && !line.complete && remain > 0) {
+                            append(etaUnknown)
+                        } else if (eta != null) {
+                            append(etaKnown)
                         }
                     }
                 },
@@ -738,36 +819,187 @@ private fun MessageBubble(
                         Modifier
                     },
                 ) {
-                    Text(
-                        text = if (line.kind == WifiChatService.ChatLine.Kind.FILE) {
-                            "📎 ${line.text} (${formatBytes(line.size)})\n${line.path}"
-                        } else {
-                            line.text
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        if (line.kind == WifiChatService.ChatLine.Kind.FILE && TransferFormat.isImageFile(line.path.ifBlank { line.text })) {
+                            FileImagePreview(
+                                path = line.path,
+                                name = line.text,
+                                inProgress = !line.complete && (line.size > 0 || line.totalBytes > 0),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(
+                            text = if (line.kind == WifiChatService.ChatLine.Kind.FILE) {
+                                val shown = if (line.size > 0) line.size else line.totalBytes
+                                val icon = if (TransferFormat.isImageFile(line.path.ifBlank { line.text })) "🖼" else "📎"
+                                "$icon ${line.text} (${TransferFormat.formatBytes(shown)})"
+                            } else {
+                                line.text
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        if (line.kind == WifiChatService.ChatLine.Kind.FILE) {
+                            FileTransferMeta(line)
+                            if (line.path.isNotBlank() && !TransferFormat.isImageFile(line.path.ifBlank { line.text })) {
+                                Text(
+                                    text = line.path,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var value = bytes.toDouble()
-    var unit = 0
-    while (value >= 1024 && unit < units.lastIndex) {
-        value /= 1024
-        unit++
-    }
-    return if (value >= 10 || value == value.toLong().toDouble()) {
-        "%.0f %s".format(Locale.US, value, units[unit])
-    } else {
-        "%.1f %s".format(Locale.US, value, units[unit])
+
+@Composable
+private fun TransferStatusBar(link: WifiChatService.LinkState) {
+    val active = !link.transferComplete && (link.sending || link.transferLabel.isNotBlank())
+    if (!active) return
+    val total = link.transferTotalBytes
+    val done = link.transferBytes
+    val pct = TransferFormat.percent(done, total)
+    val remain = if (total > done) total - done else 0L
+    val eta = TransferFormat.formatEta(remain, link.transferBytesPerSec)
+    val label = link.transferLabel.removePrefix("file:")
+    val etaText = if (eta == null) stringResource(R.string.transfer_eta_unknown)
+    else stringResource(R.string.transfer_eta, eta)
+    val dir = link.transferDirection.uppercase()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = buildString {
+                if (dir.isNotBlank()) {
+                    append(dir)
+                    append("  ")
+                }
+                append(label)
+                append("  ")
+                append(TransferFormat.formatSpeed(link.transferBytesPerSec))
+                append("  ")
+                append(etaText)
+                if (total > 0) {
+                    append("  ")
+                    append(pct)
+                    append("%  ")
+                    append(TransferFormat.formatBytes(done))
+                    append(" / ")
+                    append(TransferFormat.formatBytes(total))
+                }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (total > 0) {
+            Spacer(Modifier.height(4.dp))
+            LinearProgressIndicator(
+                progress = { (if (total > 0) done.toFloat() / total.toFloat() else 0f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
     }
 }
+
+@Composable
+private fun FileTransferMeta(line: WifiChatService.ChatLine) {
+    val total = if (line.totalBytes > 0) line.totalBytes else line.size
+    val inFlight = !line.complete && (total > 0 || line.bytesPerSec > 0)
+    if (!inFlight && line.bytesPerSec <= 0.0) return
+    val done = line.bytes
+    val remain = if (total > done) total - done else 0L
+    val eta = TransferFormat.formatEta(remain, line.bytesPerSec)
+    val etaText = if (!inFlight) null
+    else if (eta == null) stringResource(R.string.transfer_eta_unknown)
+    else stringResource(R.string.transfer_eta, eta)
+    if (inFlight && total > 0) {
+        Spacer(Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    val parts = buildList {
+        if (inFlight && total > 0) add("${TransferFormat.percent(done, total)}%")
+        if (inFlight && total > 0) add("${TransferFormat.formatBytes(done)} / ${TransferFormat.formatBytes(total)}")
+        if (line.bytesPerSec > 0 || inFlight) add(TransferFormat.formatSpeed(line.bytesPerSec))
+        if (etaText != null) add(etaText)
+    }
+    if (parts.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = parts.joinToString("  "),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun FileImagePreview(path: String, name: String, inProgress: Boolean) {
+    val bmp by produceState<ImageBitmap?>(initialValue = null, path) {
+        value = if (path.isBlank()) null else withContext(Dispatchers.IO) { decodeImagePreview(path) }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 80.dp, max = 240.dp)
+            .clip(RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp!!,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Text(
+                text = "🖼",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(24.dp),
+            )
+        }
+        if (inProgress) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+private fun decodeImagePreview(path: String): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val maxDim = 720
+    var sample = 1
+    var w = bounds.outWidth
+    var h = bounds.outHeight
+    while (w / sample > maxDim || h / sample > maxDim) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
+    return bmp.asImageBitmap()
+}
+
 
 @Composable
 private fun Composer(
@@ -778,6 +1010,7 @@ private fun Composer(
     onDraft: (String) -> Unit,
     onSend: () -> Unit,
     onAttach: () -> Unit,
+    onAttachImage: () -> Unit,
     canRetry: Boolean,
     onRetry: () -> Unit,
 ) {
@@ -795,6 +1028,9 @@ private fun Composer(
                 IconButton(onClick = onRetry) {
                     Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_retry_file))
                 }
+            }
+            IconButton(onClick = onAttachImage, enabled = enabled) {
+                Icon(Icons.Default.Image, contentDescription = stringResource(R.string.cd_send_image))
             }
             IconButton(onClick = onAttach, enabled = enabled) {
                 Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.cd_send_file))
@@ -876,6 +1112,47 @@ private fun HelpSection(title: String, body: String) {
     }
 }
 
+@Composable
+private fun BoardGrid(
+    boards: List<WifiChatService.BoardRow>,
+    modifier: Modifier = Modifier,
+) {
+    if (boards.isEmpty()) {
+        Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.boards_empty), style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(boards, key = { it.id }) { b ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (b.own) stringResource(R.string.boards_own, b.id) else b.id,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.boards_meta, b.rev, b.hex.length / 2),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
+                        text = b.hex.ifBlank { stringResource(R.string.boards_empty_payload) }.chunked(2).joinToString(" "),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(
@@ -885,8 +1162,12 @@ private fun SettingsSheet(
     rxOnly: Boolean,
     prefix: String,
     language: String,
+    transport: String,
+    tcpServer: String,
+    tcpRoom: String,
     privilege: PrivilegeShell.Backend,
     canTransmit: Boolean,
+    mocked: Boolean = false,
     onDismiss: () -> Unit,
     onSaveNick: (String) -> Unit,
     onSaveKey: (String) -> Unit,
@@ -894,12 +1175,17 @@ private fun SettingsSheet(
     onRxOnly: (Boolean) -> Unit,
     onPrefix: (String) -> Unit,
     onLanguage: (String) -> Unit,
+    onTransport: (String) -> Unit,
+    onTcpServer: (String) -> Unit,
+    onTcpRoom: (String) -> Unit,
     onActivateAdb: () -> Unit,
     onRequestShizuku: () -> Unit,
 ) {
     var nick by remember(prefsNick) { mutableStateOf(prefsNick) }
     var key by remember(prefsKey) { mutableStateOf(prefsKey) }
     var pref by remember(prefix) { mutableStateOf(prefix) }
+    var server by remember(tcpServer) { mutableStateOf(tcpServer) }
+    var room by remember(tcpRoom) { mutableStateOf(tcpRoom) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -929,6 +1215,39 @@ private fun SettingsSheet(
                     onClick = { onLanguage(ChatPrefs.LANG_EN) },
                     label = { Text(stringResource(R.string.lang_en)) },
                 )
+            }
+
+            Text(stringResource(R.string.settings_transport), style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = transport == ChatPrefs.TRANSPORT_WIFI,
+                    onClick = { onTransport(ChatPrefs.TRANSPORT_WIFI) },
+                    label = { Text(stringResource(R.string.settings_transport_wifi)) },
+                )
+                FilterChip(
+                    selected = transport == ChatPrefs.TRANSPORT_TCP,
+                    onClick = { onTransport(ChatPrefs.TRANSPORT_TCP) },
+                    label = { Text(stringResource(R.string.settings_transport_tcp)) },
+                )
+            }
+            if (transport == ChatPrefs.TRANSPORT_TCP) {
+                OutlinedTextField(
+                    value = server,
+                    onValueChange = { server = it },
+                    label = { Text(stringResource(R.string.settings_tcp_server)) },
+                    placeholder = { Text(stringResource(R.string.settings_tcp_server_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = room,
+                    onValueChange = { room = it },
+                    label = { Text(stringResource(R.string.settings_tcp_room)) },
+                    placeholder = { Text("lobby") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Text(stringResource(R.string.settings_tcp_hint), style = MaterialTheme.typography.bodySmall)
             }
 
             OutlinedTextField(
@@ -963,7 +1282,16 @@ private fun SettingsSheet(
                 Switch(checked = rxOnly, onCheckedChange = onRxOnly)
             }
             HorizontalDivider()
-            if (canTransmit && privilege == PrivilegeShell.Backend.NONE) {
+            if (mocked) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.settings_link_channel))
+                    Text(
+                        stringResource(R.string.settings_link_mock),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (canTransmit && privilege == PrivilegeShell.Backend.NONE) {
                 // Wi-Fi Aware carries the frames, so there is nothing to activate: no
                 // developer options, no wireless debugging, no pairing, no root.
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1004,6 +1332,8 @@ private fun SettingsSheet(
                     onSaveNick(nick.trim())
                     onSaveKey(key)
                     onPrefix(pref.trim())
+                    onTcpServer(server.trim())
+                    onTcpRoom(room.trim().ifBlank { "lobby" })
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -1012,6 +1342,15 @@ private fun SettingsSheet(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun peerSeenLabel(ageMs: Long): String {
+    return if (ageMs < 2_000) {
+        stringResource(R.string.peers_seen_now)
+    } else {
+        stringResource(R.string.peers_seen_ago, (ageMs / 1000).coerceAtLeast(1))
     }
 }
 
@@ -1038,7 +1377,7 @@ private fun PeersDialog(
                                 .clickable { onStartDm(p) },
                         ) {
                             Text(
-                                "${p.nick}  #${p.peerId.take(4)}  SAS=${p.sas}  RSSI=${p.signal}",
+                                "${p.nick}  #${p.peerId.take(4)}  SAS=${p.sas}  RSSI=${p.signal}  ${peerSeenLabel(p.ageMs)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(10.dp),
                             )

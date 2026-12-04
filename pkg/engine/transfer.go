@@ -15,21 +15,26 @@ type txKind int
 const (
 	txKindEnvelope txKind = iota
 	txKindMicro
+	txKindCtrl
 )
 
 type txJob struct {
-	kind        txKind
-	label       string // "hello", "text", "file:<name>"
-	xferID      uint16
-	direct      bool
-	targetPeer  crypto.PeerID
-	requireAck  bool
-	rawBytes    int
-	startedAt   time.Time
-	doneCh      chan error
-	completed   bool
-	ticksActive int
-	minAirTicks int
+	kind          txKind
+	label         string // "hello", "text", "file:<name>"
+	xferID        uint16
+	msgID         uint16 // logical message ID; 0 for hello / unnumbered
+	msgScope      relScope
+	repairIDs     []uint16
+	repairCounted bool
+	direct        bool
+	targetPeer    crypto.PeerID
+	requireAck    bool
+	rawBytes      int
+	startedAt     time.Time
+	doneCh        chan error
+	completed     bool
+	ticksActive   int
+	minAirTicks   int
 
 	// For txKindMicro (1-SSID fast path)
 	microBody     []byte
@@ -42,6 +47,13 @@ type txJob struct {
 	rrCursor       int
 	blindRedund    float64
 	proactiveRedun float64
+
+	// File-level accounting for a split file (fileTotal==0 if not a file block).
+	fileTotal     int
+	filePlain     int
+	fileIndex     int
+	fileCount     int
+	fileAccounted bool
 }
 
 type txGen struct {
@@ -69,6 +81,45 @@ func newMicroJob(microID uint16, body []byte, holdTicks int) *txJob {
 		microBody:     body,
 		microHoldLeft: holdTicks,
 	}
+}
+
+const defaultCtrlHoldTicks = 3
+
+func newCtrlJob(label string, body []byte, holdTicks int, target crypto.PeerID) *txJob {
+	if holdTicks < 2 {
+		holdTicks = 2
+	}
+	var xid uint16
+	if len(body) >= 7 {
+		// Broadcast hdr: salt at [3:7]; Direct: salt at [5:9]. Either way
+		// a xor of four salt-ish bytes is unique enough as a job id.
+		off := 3
+		if len(body) >= protocol.CtrlDirectHdr && body[0]&0x20 != 0 {
+			off = 5
+		}
+		if off+4 <= len(body) {
+			xid = uint16(body[off])<<8 ^ uint16(body[off+1]) ^ uint16(body[off+2])<<8 ^ uint16(body[off+3])
+		}
+	}
+	if xid == 0 {
+		xid = 1
+	}
+	return &txJob{
+		kind:          txKindCtrl,
+		label:         label,
+		xferID:        xid,
+		rawBytes:      len(body),
+		startedAt:     time.Now(),
+		doneCh:        make(chan error, 1),
+		microBody:     body,
+		microHoldLeft: holdTicks,
+		targetPeer:    target,
+		requireAck:    false,
+	}
+}
+
+func isCompactCtrl(j *txJob) bool {
+	return j != nil && j.kind == txKindCtrl
 }
 
 func newEnvelopeJob(
@@ -179,11 +230,12 @@ func (j *txJob) nextFrameBodies(bodySize int, maxFrames int) (bodies [][]byte, d
 	if j.completed {
 		return nil, true
 	}
-	if j.kind == txKindMicro {
+	if j.kind == txKindMicro || j.kind == txKindCtrl {
 		if j.microHoldLeft <= 0 {
 			j.finish(nil)
 			return nil, true
 		}
+		j.ticksActive++
 		j.microHoldLeft--
 		return [][]byte{j.microBody}, false
 	}
@@ -293,7 +345,7 @@ func (j *txJob) advanceBase() {
 }
 
 func (j *txJob) applyAck(ack *protocol.AckFrame) bool {
-	if j.completed || ack.XferID != j.xferID || j.kind == txKindMicro || ack.IsMicro {
+	if j.completed || ack.XferID != j.xferID || j.kind == txKindMicro || j.kind == txKindCtrl || ack.IsMicro {
 		return false
 	}
 	// In 1-to-many Broadcast mode (!j.direct), one fast peer's Complete ACK must
@@ -358,13 +410,13 @@ func (j *txJob) applyAck(ack *protocol.AckFrame) bool {
 
 // rxTransfer tracks an incoming multi-generation Cauchy MDS transfer.
 type rxTransfer struct {
-	xferID       uint16
-	chunkSize    int
-	startedAt    time.Time
-	updatedAt    time.Time
-	totalGens    int // 0 until a FinalGen frame is seen
-	gens         map[uint16]*fec.Decoder
-	completed    bool
+	xferID         uint16
+	chunkSize      int
+	startedAt      time.Time
+	updatedAt      time.Time
+	totalGens      int // 0 until a FinalGen frame is seen
+	gens           map[uint16]*fec.Decoder
+	completed      bool
 	completedBytes []byte
 }
 

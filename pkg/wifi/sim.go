@@ -25,6 +25,7 @@ type SimMedium struct {
 	nextID      atomic.Uint64
 	rngMu       sync.Mutex
 	rng         *mrand.Rand
+	dropFn      func(ssid string) bool
 }
 
 type simNodeState struct {
@@ -68,6 +69,22 @@ func (m *SimMedium) shouldDrop() bool {
 	return v < m.lossProb
 }
 
+// SetLossProb updates the independent per-beacon drop probability (0..1).
+func (m *SimMedium) SetLossProb(p float64) {
+	m.mu.Lock()
+	m.lossProb = p
+	m.mu.Unlock()
+}
+
+// SetDropFunc installs an extra deterministic drop predicate. When fn
+// returns true the beacon is omitted from that scan, in addition to LossProb.
+// Pass nil to clear it.
+func (m *SimMedium) SetDropFunc(fn func(ssid string) bool) {
+	m.mu.Lock()
+	m.dropFn = fn
+	m.mu.Unlock()
+}
+
 func (m *SimMedium) NewDriver(slots int, channel int) Driver {
 	if slots < 1 {
 		slots = 1
@@ -97,9 +114,9 @@ type simDriver struct {
 	channel int
 }
 
-func (d *simDriver) Name() string                         { return fmt.Sprintf("sim-mem(slots=%d)", d.slots) }
-func (d *simDriver) MaxSlots() int                        { return d.slots }
-func (d *simDriver) RecommendedDwell() time.Duration      { return 10 * time.Millisecond }
+func (d *simDriver) Name() string                           { return fmt.Sprintf("sim-mem(slots=%d)", d.slots) }
+func (d *simDriver) MaxSlots() int                          { return d.slots }
+func (d *simDriver) RecommendedDwell() time.Duration        { return 10 * time.Millisecond }
 func (d *simDriver) RecommendedScanInterval() time.Duration { return 8 * time.Millisecond }
 
 func (d *simDriver) SetSSIDs(_ context.Context, ssids []string) error {
@@ -137,6 +154,9 @@ func (d *simDriver) Scan(ctx context.Context) ([]Beacon, error) {
 		}
 		for _, s := range st.ssids {
 			if s == "" || d.medium.shouldDrop() {
+				continue
+			}
+			if d.medium.dropFn != nil && d.medium.dropFn(s) {
 				continue
 			}
 			beacons = append(beacons, Beacon{
@@ -230,9 +250,9 @@ func NewDirDriver(dir string, channel, slots int) (*DirDriver, error) {
 	return d, nil
 }
 
-func (d *DirDriver) Name() string                         { return fmt.Sprintf("sim(%s,slots=%d)", d.dir, d.slots) }
-func (d *DirDriver) MaxSlots() int                        { return d.slots }
-func (d *DirDriver) RecommendedDwell() time.Duration      { return 60 * time.Millisecond }
+func (d *DirDriver) Name() string                           { return fmt.Sprintf("sim(%s,slots=%d)", d.dir, d.slots) }
+func (d *DirDriver) MaxSlots() int                          { return d.slots }
+func (d *DirDriver) RecommendedDwell() time.Duration        { return 60 * time.Millisecond }
 func (d *DirDriver) RecommendedScanInterval() time.Duration { return 35 * time.Millisecond }
 
 func (d *DirDriver) keepAliveLoop() {

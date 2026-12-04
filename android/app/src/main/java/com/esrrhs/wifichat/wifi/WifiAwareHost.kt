@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -79,6 +80,8 @@ class WifiAwareHost(context: Context) : LinkHost {
     private val discovered = ConcurrentLinkedQueue<ScanBeacon>()
 
     @Volatile private var lastSsid: String? = null
+    @Volatile private var lastScanJson: String = "[]"
+    private val seenBoards = ConcurrentHashMap<String, String>()
     @Volatile private var closed = false
 
     override fun canTransmit(): Boolean = isSupported(appContext)
@@ -151,9 +154,15 @@ class WifiAwareHost(context: Context) : LinkHost {
         while (true) {
             val b = discovered.poll() ?: break
             out.add(b)
+            seenBoards[b.bssid.ifBlank { b.ssid }] = b.ssid
         }
+        lastScanJson = AndroidWifiHost.beaconsToJson(
+            seenBoards.map { (id, ssid) -> ScanBeacon(ssid = ssid, bssid = id) },
+        )
         return AndroidWifiHost.beaconsToJson(out)
     }
+
+    override fun listBoardsJson(): String = BoardList.fromScan(lastSsid, "self", lastScanJson)
 
     override fun rotateMAC() {
         // NAN randomises the NMI address per attachment; nothing to do per frame.

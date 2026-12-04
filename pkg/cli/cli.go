@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"wifichat/pkg/boardsrv"
 	"wifichat/pkg/crypto"
 	"wifichat/pkg/engine"
 	"wifichat/pkg/ssid"
@@ -50,6 +51,8 @@ type Config struct {
 	Dwell        time.Duration
 	ScanInterval time.Duration
 	Redundancy   float64
+	Server       string
+	Room         string
 
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -79,7 +82,7 @@ func (c *Config) in() io.Reader {
 
 func PrintUsage(w io.Writer) {
 	fmt.Fprintf(w, `%sWiFiChat%s — Anonymous nearby text & binary file communication via Wi-Fi SSIDs
-Zero Wi-Fi association, zero IP/UDP/TCP, zero servers, ephemeral RAM-only keys.
+Wi-Fi SSID (no association) or a self-hosted TCP board server. Ephemeral RAM-only keys.
 
 %sUsage:%s
   wifichat [flags] [command]
@@ -92,12 +95,15 @@ Zero Wi-Fi association, zero IP/UDP/TCP, zero servers, ephemeral RAM-only keys.
   scan                    Scan nearby Wi-Fi networks once and inspect active signals
   bench                   Simulate end-to-end throughput across Wi-Fi hardware profiles
   drivers                 Show detected Wi-Fi hotspot/scanner backends on this host
+  serve                   Run a self-hosted TCP+HTTP board server (web chat & board view)
   help                    Show this help message
 
 %sFlags:%s
   -n, --nick <alias>          Optional ephemeral alias (default: random anon-xxxx in RAM)
   -k, --key <passphrase>      Room passphrase (Argon2id); empty = open nearby channel
-  -d, --driver <backend>      auto | hostapd | nmcli | android | macos | windows | cmd | sim
+  -d, --driver <backend>      auto | hostapd | nmcli | android | macos | windows | cmd | sim | tcp
+      --server <host:port>    Board server address (implies --driver tcp)
+      --room <name>           Board-server room name (default: lobby)
       --iface <wlan0>         Wi-Fi interface for hotspot SSID broadcast
       --scan-iface <wlan1>    Optional second Wi-Fi interface for simultaneous fast scan
       --channel <1..13>       Pinned 2.4GHz channel for ~80ms single-freq scan (default: 6)
@@ -134,24 +140,49 @@ func CmdDrivers(w io.Writer) int {
 }
 
 func buildEngine(cfg *Config, extra engine.Options) (*engine.Engine, error) {
-	drv, err := wifi.Open(wifi.DriverConfig{
-		Driver:    cfg.Driver,
-		Iface:     cfg.Iface,
-		ScanIface: cfg.ScanIface,
-		Channel:   cfg.Channel,
-		Slots:     cfg.Slots,
-		RXOnly:    cfg.RXOnly || extra.RXOnly,
-		SimDir:    cfg.SimDir,
-		TxCmd:     cfg.TxCmd,
-		RxCmd:     cfg.RxCmd,
-	})
-	if err != nil {
-		return nil, err
+	useTCP := cfg.Server != "" || strings.EqualFold(cfg.Driver, "tcp")
+	if useTCP {
+		addr := cfg.Server
+		if addr == "" {
+			addr = "127.0.0.1:7480"
+		}
+		room := cfg.Room
+		if room == "" {
+			room = "lobby"
+		}
+		cli, err := boardsrv.Dial(addr, room, "")
+		if err != nil {
+			return nil, err
+		}
+		extra.Board = cli
+		extra.FrameLen = cli.FrameLen()
+		extra.NoDecoy = true
+		// Keep the default ascii91 codec so the app, CLI, and web page
+		// share one framing on a TCP board (the mobile Session currently
+		// always uses ascii91). A later Encoding field can opt into raw32.
+		if cfg.Encoding != "" {
+			extra.Encoding = ssid.Mode(cfg.Encoding)
+		}
+	} else {
+		drv, err := wifi.Open(wifi.DriverConfig{
+			Driver:    cfg.Driver,
+			Iface:     cfg.Iface,
+			ScanIface: cfg.ScanIface,
+			Channel:   cfg.Channel,
+			Slots:     cfg.Slots,
+			RXOnly:    cfg.RXOnly || extra.RXOnly,
+			SimDir:    cfg.SimDir,
+			TxCmd:     cfg.TxCmd,
+			RxCmd:     cfg.RxCmd,
+		})
+		if err != nil {
+			return nil, err
+		}
+		extra.Driver = drv
+		extra.Encoding = ssid.Mode(cfg.Encoding)
 	}
-	extra.Driver = drv
 	extra.Nick = cfg.Nick
 	extra.Passphrase = cfg.Key
-	extra.Encoding = ssid.Mode(cfg.Encoding)
 	extra.Prefix = cfg.Prefix
 	extra.DecoySSID = cfg.Decoy
 	extra.Stealth = cfg.Stealth
@@ -163,10 +194,30 @@ func buildEngine(cfg *Config, extra engine.Options) (*engine.Engine, error) {
 
 	eng, err := engine.New(extra)
 	if err != nil {
-		_ = drv.Close()
+		if extra.Board != nil {
+			_ = extra.Board.Close()
+		} else if extra.Driver != nil {
+			_ = extra.Driver.Close()
+		}
 		return nil, err
 	}
 	return eng, nil
+}
+
+// CmdServe runs a self-hosted board server with a web chat + board view.
+func CmdServe(listen string, frameLen, maxMembers int, out io.Writer) int {
+	s := boardsrv.New(boardsrv.Config{
+		Listen:     listen,
+		FrameLen:   frameLen,
+		MaxMembers: maxMembers,
+	})
+	fmt.Fprintf(out, "boardsrv listening (frame_len=%d max_members=%d). Open http://<addr>/ for chat and boards.\n",
+		frameLen, maxMembers)
+	if err := s.ListenAndServe(); err != nil {
+		fmt.Fprintf(out, "boardsrv stopped: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func CmdScan(cfg *Config) int {
@@ -421,6 +472,11 @@ func CmdChat(cfg *Config) int {
 		OnPeer: func(p engine.PeerInfo) {
 			fmt.Fprintf(out, "\r\033[K%s[Nearby]%s %s (id=%s, SAS=%s, slots=%d)\n",
 				colorYellow, colorReset, p.Nick, p.PeerID.Hex(), p.SAS, p.Slots)
+			printPrompt()
+		},
+		OnPeerLost: func(p engine.PeerInfo) {
+			fmt.Fprintf(out, "\r\033[K%s[Nearby]%s %s (id=%s) left\n",
+				colorYellow, colorReset, p.Nick, p.PeerID.Hex())
 			printPrompt()
 		},
 		OnEvent: func(ev string) {

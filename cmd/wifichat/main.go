@@ -31,8 +31,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&cfg.Nick, "nick", "", "Optional ephemeral alias")
 	fs.StringVar(&cfg.Key, "k", defaultKey, "Shared room passphrase (Argon2id)")
 	fs.StringVar(&cfg.Key, "key", defaultKey, "Shared room passphrase (Argon2id)")
-	fs.StringVar(&cfg.Driver, "d", "auto", "Wi-Fi backend: auto|hostapd|nmcli|android|macos|windows|cmd|sim")
-	fs.StringVar(&cfg.Driver, "driver", "auto", "Wi-Fi backend: auto|hostapd|nmcli|android|macos|windows|cmd|sim")
+	fs.StringVar(&cfg.Driver, "d", "auto", "Carrier: auto|hostapd|nmcli|android|macos|windows|cmd|sim|tcp")
+	fs.StringVar(&cfg.Driver, "driver", "auto", "Carrier: auto|hostapd|nmcli|android|macos|windows|cmd|sim|tcp")
 	fs.StringVar(&cfg.Iface, "iface", "", "Wireless interface for hotspot SSID broadcast")
 	fs.StringVar(&cfg.ScanIface, "scan-iface", "", "Optional dedicated wireless interface for scanning")
 	fs.IntVar(&cfg.Channel, "channel", 6, "2.4GHz Wi-Fi channel (1..13)")
@@ -51,6 +51,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.DurationVar(&cfg.Dwell, "dwell", 0, "SSID rotation interval (0 = driver optimal)")
 	fs.DurationVar(&cfg.ScanInterval, "scan-interval", 0, "Wi-Fi scan interval (0 = driver optimal)")
 	fs.Float64Var(&cfg.Redundancy, "redundancy", 0.55, "Cauchy MDS parity ratio for broadcasts")
+	fs.StringVar(&cfg.Server, "server", "", "Board server host:port (implies --driver tcp)")
+	fs.StringVar(&cfg.Room, "room", "lobby", "Board-server room name")
+	listen := fs.String("listen", "0.0.0.0:7480", "Listen address for 'serve'")
+	frameLen := fs.Int("frame-len", 255, "Board frame length for 'serve' (announced at handshake)")
+	maxMembers := fs.Int("max-members", 16, "Max writers per room for 'serve'")
 
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return 2
@@ -85,6 +90,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cli.CmdBench(stdout)
 	case "drivers":
 		return cli.CmdDrivers(stdout)
+	case "serve":
+		return cli.CmdServe(*listen, *frameLen, *maxMembers, stdout)
 	case "help", "-h", "--help":
 		cli.PrintUsage(stdout)
 		return 0

@@ -11,8 +11,8 @@ import kotlin.random.Random
 data class ScanBeacon(
     val ssid: String,
     val bssid: String,
-    val signal: Int,
-    val channel: Int,
+    val signal: Int = 0,
+    val channel: Int = 0,
 )
 
 /**
@@ -31,6 +31,7 @@ class AndroidWifiHost(
     private val softApPass = "wc" + Random.nextBytes(5).joinToString("") { "%02x".format(it) }
     private val softApUp = AtomicBoolean(false)
     private var lastSsid: String = ""
+    @Volatile private var lastScanJson: String = "[]"
     /** 一旦发现 shell 被系统拒绝执行 softap 命令，后续帧直接走 LocalOnlyHotspot。 */
     @Volatile private var shellSoftApAllowed = true
 
@@ -95,11 +96,17 @@ class AndroidWifiHost(
             val text = PrivilegeShell.exec(WifiShellUserService.argsListScan())
             if (!text.startsWith("ERR")) {
                 val parsed = parseCmdScan(text)
-                if (parsed.isNotEmpty()) return beaconsToJson(parsed)
+                if (parsed.isNotEmpty()) {
+                    lastScanJson = beaconsToJson(parsed)
+                    return lastScanJson
+                }
             }
         }
-        return beaconsToJson(scanViaWifiManager())
+        lastScanJson = beaconsToJson(scanViaWifiManager())
+        return lastScanJson
     }
+
+    override fun listBoardsJson(): String = BoardList.fromScan(lastSsid.ifEmpty { null }, "self", lastScanJson)
 
     override fun rotateMAC() {
         if (!softApUp.get()) return

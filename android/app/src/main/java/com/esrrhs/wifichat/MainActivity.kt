@@ -2,6 +2,7 @@ package com.esrrhs.wifichat
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Color
@@ -51,6 +52,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val imageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val path = withContext(Dispatchers.IO) { copyUriToCache(uri) } ?: return@launch
+            vm.sendFile(path)
+        }
+    }
+
     override fun attachBaseContext(newBase: Context) {
         val lang = LocaleHelper.getSavedLanguage(newBase)
         super.attachBaseContext(LocaleHelper.localizedContext(newBase, lang))
@@ -62,7 +73,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        if (intent?.getBooleanExtra("demo", false) == true) {
+        if (intent?.getBooleanExtra("mock", false) == true) {
+            // Real engine over the mock radio — never mix with demo fake messages.
+            applyLaunchExtras(intent)
+        } else if (intent?.getBooleanExtra("demo", false) == true) {
             vm.loadDemoData()
         }
         setContent {
@@ -80,11 +94,20 @@ class MainActivity : ComponentActivity() {
                         onPickFile = {
                             fileLauncher.launch(arrayOf("*/*"))
                         },
+                        onPickImage = {
+                            imageLauncher.launch("image/*")
+                        },
                         onRequestPermissions = { ensurePermissions() },
                     )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyLaunchExtras(intent)
     }
 
     override fun onResume() {
@@ -93,6 +116,20 @@ class MainActivity : ComponentActivity() {
         // Recovers the link when the service start was rejected while we were backgrounded
         // (locked screen / cold start behind the keyguard) or after the service was reaped.
         vm.ensureStarted()
+    }
+
+    private fun applyLaunchExtras(intent: Intent?) {
+        val mock = intent?.getBooleanExtra("mock", false) == true
+        if (mock) {
+            vm.enableMock(
+                broker = intent.getStringExtra("mock_broker").orEmpty(),
+                nick = intent.getStringExtra("nick"),
+                key = intent.getStringExtra("key"),
+                pendingSend = intent.getStringExtra("mock_send"),
+                dir = intent.getStringExtra("mock_dir"),
+                peerId = intent.getStringExtra("mock_id"),
+            )
+        }
     }
 
     private fun ensurePermissions() {

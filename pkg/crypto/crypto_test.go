@@ -3,6 +3,8 @@ package crypto
 import (
 	"bytes"
 	"testing"
+
+	"golang.org/x/crypto/blake2s"
 )
 
 func TestEphemeralIdentityRotateAndECDH(t *testing.T) {
@@ -119,8 +121,42 @@ func TestNickSanitizationOpenChannelAndMicroMAC(t *testing.T) {
 	if _, err := openCK.SealFrame(nil); err == nil {
 		t.Fatal("expected empty SealFrame error")
 	}
-	if _, err := openCK.SealFrame(make([]byte, 33)); err == nil {
+	if _, err := openCK.SealFrame(make([]byte, MaxFrameBody+1)); err == nil {
 		t.Fatal("expected oversized SealFrame error")
+	}
+	// 255-byte carriers (Wi-Fi Aware / mock radio) need bodies up to MaxFrameBody.
+	longBody := make([]byte, MaxFrameBody)
+	for i := range longBody {
+		longBody[i] = byte(i * 37)
+	}
+	longRaw, err := openCK.SealFrame(longBody)
+	if err != nil {
+		t.Fatalf("SealFrame(MaxFrameBody) failed: %v", err)
+	}
+	gotLong, err := openCK.OpenFrame(longRaw)
+	if err != nil || !bytes.Equal(gotLong, longBody) {
+		t.Fatalf("OpenFrame(MaxFrameBody) mismatch: %v", err)
+	}
+	// 32-byte SoftAP frames must keep the historical single-block mask:
+	// tag = BLAKE2s(frameMACKey, body)[:4], mask = BLAKE2s(frameMaskKey, tag).
+	legacy := []byte("0123456789abcdefghijkl")
+	legacyRaw, err := openCK.SealFrame(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyMAC, _ := blake2s.New256(openCK.frameMACKey[:])
+	legacyMAC.Write(legacy)
+	tag := legacyMAC.Sum(nil)[:FrameTagSize]
+	prf, _ := blake2s.New256(openCK.frameMaskKey[:])
+	prf.Write(tag)
+	mask := prf.Sum(nil)
+	want := make([]byte, FrameTagSize+len(legacy))
+	copy(want, tag)
+	for i := range legacy {
+		want[FrameTagSize+i] = legacy[i] ^ mask[i]
+	}
+	if !bytes.Equal(legacyRaw, want) {
+		t.Fatal("SealFrame changed the historical 32-byte SoftAP ciphertext")
 	}
 	if _, err := openCK.OpenFrame([]byte{1, 2, 3}); err != ErrFrameAuth {
 		t.Fatal("expected short OpenFrame error")

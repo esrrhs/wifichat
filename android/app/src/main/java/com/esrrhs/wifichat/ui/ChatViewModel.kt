@@ -8,6 +8,7 @@ import com.esrrhs.wifichat.data.LocaleHelper
 import com.esrrhs.wifichat.data.UserPrefs
 import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.AdbActivator
+import com.esrrhs.wifichat.wifi.MockAir
 import com.esrrhs.wifichat.wifi.PrivilegeShell
 import com.esrrhs.wifichat.wifi.ShizukuShell
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
-enum class ChatTab { PUBLIC, ROOM, DM }
+enum class ChatTab { PUBLIC, ROOM, DM, BOARDS }
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = UserPrefs(app)
@@ -95,8 +96,39 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun enableMock(
+        broker: String = "",
+        nick: String? = null,
+        key: String? = null,
+        pendingSend: String? = null,
+        dir: String? = null,
+        peerId: String? = null,
+    ) {
+        MockAir.enable(broker, nick, key, pendingSend, dir, peerId)
+        if (!nick.isNullOrBlank()) {
+            savePrefs { it.copy(nick = nick) }
+        }
+        if (key != null) {
+            savePrefs { it.copy(key = key) }
+        }
+        // onNewIntent can arrive after the service is already running; flush now
+        // rather than waiting for a later state emission.
+        val pending = MockAir.pendingSend
+        val svc = WifiChatService.instance
+        if (pending != null && svc != null && svc.state.value.running) {
+            MockAir.pendingSend = null
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(300)
+                svc.sendText(pending)
+            }
+        }
+    }
+
     fun ensureStarted() {
         if (WifiChatService.instance == null) {
+            startLink()
+        } else if (MockAir.enabled && WifiChatService.instance?.state?.value?.mocked != true) {
+            // Service was already running on a real radio; restart in mock mode.
             startLink()
         }
     }
@@ -175,7 +207,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val k = chatPrefs.value.key
                 if (k.isNotBlank()) svc.setRoomKey(k)
             }
-            ChatTab.DM -> Unit
+            ChatTab.DM, ChatTab.BOARDS -> Unit
         }
     }
 
@@ -192,14 +224,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startLink() {
         val p = chatPrefs.value
-        val initialKey = if (_activeTab.value == ChatTab.ROOM) p.key else ""
+        val nick = MockAir.nick?.takeIf { it.isNotBlank() } ?: p.nick
+        val initialKey = when {
+            MockAir.key != null && _activeTab.value != ChatTab.PUBLIC -> MockAir.key.orEmpty()
+            _activeTab.value == ChatTab.ROOM -> p.key
+            else -> ""
+        }
         val accepted = WifiChatService.start(
             getApplication(),
-            nick = p.nick,
+            nick = nick,
             key = initialKey,
             stealth = p.stealth,
             rxOnly = p.rxOnly,
             prefix = p.prefix,
+            mock = MockAir.enabled,
+            mockBroker = MockAir.broker,
+            mockDir = MockAir.dir,
+            mockId = MockAir.peerId,
+            transport = p.transport,
+            tcpServer = p.tcpServer,
+            tcpRoom = p.tcpRoom.ifBlank { "lobby" },
         )
         // Rejected while the app is not in the foreground (e.g. launched behind the keyguard);
         // MainActivity.onResume calls ensureStarted() again so the link still comes up.
@@ -279,7 +323,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun attach(svc: WifiChatService) {
         collectJobs.forEach { it.cancel() }
         collectJobs = listOf(
-            viewModelScope.launch { svc.state.collect { _link.value = it } },
+            viewModelScope.launch {
+                svc.state.collect { state ->
+                    _link.value = state
+                    val pending = MockAir.pendingSend
+                    if (pending != null && state.running && state.canTransmit && state.mocked) {
+                        MockAir.pendingSend = null
+                        // Give Hello a moment to land so a following DM path would also work;
+                        // public chat does not need a discovered peer.
+                        viewModelScope.launch {
+                            kotlinx.coroutines.delay(1_500)
+                            svc.sendText(pending)
+                        }
+                    }
+                }
+            },
             viewModelScope.launch { svc.messages.collect { _messages.value = it } },
             viewModelScope.launch { svc.peers.collect { _peers.value = it } },
         )

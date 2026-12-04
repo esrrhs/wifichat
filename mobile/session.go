@@ -96,11 +96,17 @@ func (s *Session) buildEngine() error {
 			}
 			s.listener.OnPeer(p.Nick, p.PeerID.Hex(), p.SAS, p.Signal)
 		},
+		OnPeerLost: func(p engine.PeerInfo) {
+			if s.listener == nil {
+				return
+			}
+			s.listener.OnPeerLost(p.Nick, p.PeerID.Hex())
+		},
 		OnProgress: func(p engine.Progress) {
 			if s.listener == nil {
 				return
 			}
-			s.listener.OnProgress(p.Direction, p.Label, p.DoneGens, p.TotalGens, p.Bytes, p.BytesPerSec, p.Complete)
+			s.listener.OnProgress(p.Direction, p.Label, p.DoneGens, p.TotalGens, p.Bytes, p.TotalBytes, p.BytesPerSec, p.Complete)
 		},
 		OnEvent: func(msg string) {
 			if s.listener == nil {
@@ -172,6 +178,40 @@ func (s *Session) StatusJSON() string {
 	}
 	b, _ := json.Marshal(payload)
 	return string(b)
+}
+
+// BoardsJSON returns the current carrier boards for the board-list UI.
+func (s *Session) BoardsJSON() string {
+	if s.eng == nil {
+		return "[]"
+	}
+	return boardsToJSON(s.eng.ListBoards())
+}
+
+func boardsToJSON(list []engine.BoardView) string {
+	type row struct {
+		ID      string `json:"id"`
+		BSSID   string `json:"bssid"`
+		SSID    string `json:"ssid"`
+		Hex     string `json:"hex"`
+		Signal  int    `json:"signal"`
+		Channel int    `json:"channel"`
+		Rev     uint64 `json:"rev"`
+		Own     bool   `json:"own"`
+		Decoded bool   `json:"decoded"`
+	}
+	rows := make([]row, 0, len(list))
+	for _, b := range list {
+		rows = append(rows, row{
+			ID: b.ID, BSSID: b.BSSID, SSID: b.Payload, Hex: b.Hex,
+			Signal: b.Signal, Channel: b.Channel, Rev: b.Rev, Own: b.Own, Decoded: b.Decoded,
+		})
+	}
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
 }
 
 // ListPeersJSON returns discovered nearby peers.
