@@ -237,13 +237,19 @@ func (e *Engine) queueGapReq(target crypto.PeerID, ids []uint16, scope relScope)
 	if scope.direct {
 		e.mu.Lock()
 		p := e.peers[target]
+		var hasPub bool
+		var xpub [32]byte
+		if p != nil {
+			hasPub = p.HasPubKey
+			xpub = p.X25519Pub
+		}
 		e.mu.Unlock()
-		if p == nil || !p.HasPubKey {
+		if !hasPub {
 			return
 		}
 		sopts.Direct = true
 		sopts.RecipientID = target
-		sopts.RecipientXPub = p.X25519Pub
+		sopts.RecipientXPub = xpub
 	}
 
 	ctrlIDs := ids
