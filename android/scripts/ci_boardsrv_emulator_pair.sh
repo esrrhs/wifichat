@@ -84,16 +84,43 @@ detect_accel() {
   fi
 }
 
+# avdmanager and the emulator must share one directory. If ANDROID_SDK_HOME
+# points at the SDK root (common on GitHub-hosted runners / setup-android),
+# avdmanager may write $ANDROID_SDK_HOME/.android/avd while the emulator
+# searches $ANDROID_SDK_HOME/avd and $HOME/.android/avd — "Unknown AVD name".
+pin_avd_home() {
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+  mkdir -p "$ANDROID_AVD_HOME"
+}
+
 ensure_avd() {
   local name="$1"
-  if "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+  local ini
+  pin_avd_home
+  ini="$ANDROID_AVD_HOME/${name}.ini"
+  if [[ -f "$ini" ]] && "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+    log "reusing AVD $name ($ini)"
     return 0
   fi
-  [[ -n "$AVDMANAGER" ]] || die "avdmanager not found; cannot create $name"
+  [[ -n "$AVDMANAGER" && -x "$AVDMANAGER" ]] || die "avdmanager not found; cannot create $name (SDK=$SDK)"
   if [[ -n "$SDKMANAGER" ]] && ! "$SDKMANAGER" --list_installed 2>/dev/null | grep -q "system-images;android-34;google_apis;x86_64"; then
     yes | "$SDKMANAGER" --install "$SYS_IMAGE" || true
   fi
-  echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" -d "$DEVICE" --force
+  log "creating AVD $name image=$SYS_IMAGE device=$DEVICE in $ANDROID_AVD_HOME"
+  if ! echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" -d "$DEVICE" --force >&2; then
+    log "device $DEVICE failed, retrying without a hardware profile"
+    echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" --force >&2 \
+      || die "avdmanager failed to create $name"
+  fi
+  if [[ ! -f "$ini" ]]; then
+    log "AVD ini missing at $ini; searching"
+    find "$HOME/.android" "${ANDROID_SDK_HOME:-/nonexistent}" "${ANDROID_SDK_ROOT:-/nonexistent}" \
+      -name "${name}.ini" 2>/dev/null || true
+    die "AVD $name was not created at $ini (ANDROID_AVD_HOME=$ANDROID_AVD_HOME)"
+  fi
+  if ! "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+    die "emulator does not list AVD $name after create (ANDROID_AVD_HOME=$ANDROID_AVD_HOME list=$("$EMULATOR" -list-avds 2>/dev/null | tr '\n' ','))"
+  fi
 }
 
 start_emulator() {
@@ -524,8 +551,10 @@ if [[ "$BOOT_EMULATORS" == "1" ]]; then
   if [[ "$ACCEL" == "on" ]]; then
     need_kvm || die "/dev/kvm is not usable and EMU_ACCEL=on"
   fi
-  start_emulator "$AVD_A" 5554 >/dev/null
-  start_emulator "$AVD_B" 5556 >/dev/null
+  pin_avd_home
+  log "ANDROID_AVD_HOME=$ANDROID_AVD_HOME avdmanager=${AVDMANAGER:-missing}"
+  start_emulator "$AVD_A" 5554
+  start_emulator "$AVD_B" 5556
   wait_boot "$AVD_A" 5554
   wait_boot "$AVD_B" 5556
   SERIAL_A="emulator-5554"

@@ -172,6 +172,7 @@ jobs:
           fi
           yes | "$SM" --licenses >/dev/null || true
           "$SM" --install \
+            "cmdline-tools;latest" \
             "platform-tools" \
             "emulator" \
             "platforms;android-34" \
@@ -213,6 +214,10 @@ jobs:
             export CHROME_PATH="$(command -v chrome || command -v google-chrome || command -v google-chrome-stable || true)"
           fi
           echo "Using Chrome: ${CHROME_PATH}"
+          # Pin AVD dir so avdmanager and the emulator agree (do not leave
+          # ANDROID_SDK_HOME pointing at the SDK root without ANDROID_AVD_HOME).
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
           # Script defaults: adb reverse to 127.0.0.1:<port> (not 10.0.2.2
           # alone), wait for Activity displayed, AOT-compile the APK, retry
           # start-service, and confirm chat via a host CLI observer.

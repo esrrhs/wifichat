@@ -56,6 +56,7 @@ jobs:
           fi
           yes | "$SM" --licenses >/dev/null || true
           "$SM" --install \
+            "cmdline-tools;latest" \
             "platform-tools" \
             "emulator" \
             "platforms;android-34" \
@@ -87,6 +88,8 @@ jobs:
           export AVD_A=wifichat_ci_a
           export AVD_B=wifichat_ci_b
           export EMULATOR_MEMORY=1536
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
           bash android/scripts/ci_emulator_pair.sh
 
       - name: Upload logs on failure

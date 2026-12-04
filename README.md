@@ -233,7 +233,7 @@ The app reaches the host boardsrv through `adb reverse` at `127.0.0.1:<port>` (d
 
 Message delivery is checked first by a host CLI observer (`bin/wifichat chat -d tcp`) in the same room, using the same engine as the app and the web WASM UI. Emulator uiautomator dumps are best-effort only: two TCG guests can surface a “Process system isn't responding” dialog that hides the chat UI. The script dismisses that dialog and throttles UI dumps.
 
-The emulator script uses KVM when `KVM_CREATE_VCPU` actually works (the default on GitHub-hosted `ubuntu-latest` runners). Some nested-KVM hosts report `/dev/kvm` as usable but hang creating a vCPU; in that case it falls back to TCG (`ANDROID_I_WANT_MY_TCG=yes -accel off`, slower to boot). Override with `EMU_ACCEL=on` or `EMU_ACCEL=off`. After install it AOT-compiles the APK (`cmd package compile -m speed`) so a cold Compose start does not ANR the TCP service. Already-running AVDs can be reused with `BOOT_EMULATORS=0`.
+The emulator script uses KVM when `KVM_CREATE_VCPU` actually works (the default on GitHub-hosted `ubuntu-latest` runners). Some nested-KVM hosts report `/dev/kvm` as usable but hang creating a vCPU; in that case it falls back to TCG (`ANDROID_I_WANT_MY_TCG=yes -accel off`, slower to boot). Override with `EMU_ACCEL=on` or `EMU_ACCEL=off`. After install it AOT-compiles the APK (`cmd package compile -m speed`) so a cold Compose start does not ANR the TCP service. Already-running AVDs can be reused with `BOOT_EMULATORS=0`. When the script creates AVDs it pins `ANDROID_AVD_HOME` (default `$HOME/.android/avd`) so `avdmanager` and the emulator look in the same place; otherwise a CI `ANDROID_SDK_HOME` that points at the SDK root can produce an immediate "Unknown AVD name".
 
 ### Android App
 

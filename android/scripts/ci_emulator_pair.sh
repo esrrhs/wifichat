@@ -49,16 +49,41 @@ need_kvm() {
   [[ -r /dev/kvm && -w /dev/kvm ]]
 }
 
+# Keep avdmanager and the emulator on one AVD directory. See
+# android/scripts/ci_boardsrv_emulator_pair.sh (pin_avd_home) for why.
+pin_avd_home() {
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+  mkdir -p "$ANDROID_AVD_HOME"
+}
+
 ensure_avd() {
   local name="$1"
-  if "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+  local ini
+  pin_avd_home
+  ini="$ANDROID_AVD_HOME/${name}.ini"
+  if [[ -f "$ini" ]] && "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+    log "reusing AVD $name ($ini)"
     return 0
   fi
-  [[ -n "$AVDMANAGER" ]] || die "avdmanager not found; cannot create $name"
+  [[ -n "$AVDMANAGER" && -x "$AVDMANAGER" ]] || die "avdmanager not found; cannot create $name (SDK=$SDK)"
   if [[ -n "$SDKMANAGER" ]] && ! "$SDKMANAGER" --list_installed 2>/dev/null | grep -q "system-images;android-34;google_apis;x86_64"; then
     yes | "$SDKMANAGER" --install "$SYS_IMAGE" || true
   fi
-  echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" -d "$DEVICE" --force
+  log "creating AVD $name image=$SYS_IMAGE device=$DEVICE in $ANDROID_AVD_HOME"
+  if ! echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" -d "$DEVICE" --force; then
+    log "device $DEVICE failed, retrying without a hardware profile"
+    echo no | "$AVDMANAGER" create avd -n "$name" -k "$SYS_IMAGE" --force \
+      || die "avdmanager failed to create $name"
+  fi
+  if [[ ! -f "$ini" ]]; then
+    log "AVD ini missing at $ini; searching"
+    find "$HOME/.android" "${ANDROID_SDK_HOME:-/nonexistent}" "${ANDROID_SDK_ROOT:-/nonexistent}" \
+      -name "${name}.ini" 2>/dev/null || true
+    die "AVD $name was not created at $ini (ANDROID_AVD_HOME=$ANDROID_AVD_HOME)"
+  fi
+  if ! "$EMULATOR" -list-avds 2>/dev/null | grep -qx "$name"; then
+    die "emulator does not list AVD $name after create (ANDROID_AVD_HOME=$ANDROID_AVD_HOME)"
+  fi
 }
 
 boot_emulator() {
@@ -266,6 +291,8 @@ fi
 # ---- emulators -----------------------------------------------------------
 if [[ "$BOOT_EMULATORS" == "1" ]]; then
   need_kvm || log "WARNING: /dev/kvm not usable; emulators may be very slow or fail"
+  pin_avd_home
+  log "ANDROID_AVD_HOME=$ANDROID_AVD_HOME avdmanager=${AVDMANAGER:-missing}"
   ensure_avd "$AVD_A"
   ensure_avd "$AVD_B"
   SERIAL_A="$(boot_emulator "$AVD_A" 5554)"
