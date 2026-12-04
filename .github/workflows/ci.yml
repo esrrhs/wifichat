@@ -121,3 +121,112 @@ jobs:
       - name: Run Android unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+
+  boardsrv-emulator:
+    name: Dual emulator TCP + emulator ↔ web
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          check-latest: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # GitHub-hosted ubuntu-latest usually has working (nested) KVM. The
+      # script probes KVM_CREATE_VCPU and uses -accel on when that works;
+      # it falls back to TCG instead of hanging. Do not force EMU_ACCEL=on.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm || true
+          ls -l /dev/kvm
+          if ! command -v gcc >/dev/null; then
+            sudo apt-get update -y
+            sudo apt-get install -y gcc
+          fi
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install emulator image, NDK, gomobile
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then
+            SM=$(find "$SDK" -path '*/cmdline-tools/*/bin/sdkmanager' | sort | tail -1)
+          fi
+          yes | "$SM" --licenses >/dev/null || true
+          "$SM" --install \
+            "platform-tools" \
+            "emulator" \
+            "platforms;android-34" \
+            "system-images;android-34;google_apis;x86_64"
+          NDK_PKG=$("$SM" --list 2>/dev/null | awk '/^[[:space:]]*ndk;/{print $1}' | sort -V | tail -1)
+          "$SM" --install "$NDK_PKG"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/${NDK_PKG//;/\/}" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build boardsrv, AAR, and debug APK
+        env:
+          WIFICHAT_GOMOBILE_TARGETS: android/amd64
+        run: |
+          gomobile init
+          make boardsrv
+          bash android/scripts/build_mobile.sh
+          cd android && ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Set up Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+
+      - name: Dual-emulator TCP chat and emulator ↔ web WASM
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          AVD_A: wifichat_ci_tcp_a
+          AVD_B: wifichat_ci_tcp_b
+          BOOT_EMULATORS: "1"
+          KEEP_EMULATORS: "0"
+          EMULATOR_MEMORY: "1536"
+        run: |
+          if [ -z "${CHROME_PATH}" ] || [ ! -x "${CHROME_PATH}" ]; then
+            export CHROME_PATH="$(command -v chrome || command -v google-chrome || command -v google-chrome-stable || true)"
+          fi
+          echo "Using Chrome: ${CHROME_PATH}"
+          # Script defaults: adb reverse to 127.0.0.1:<port> (not 10.0.2.2
+          # alone), wait for Activity displayed, AOT-compile the APK, retry
+          # start-service, and confirm chat via a host CLI observer.
+          bash android/scripts/ci_boardsrv_emulator_pair.sh
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boardsrv-emulator-logs
+          path: |
+            /tmp/boardsrv-emu.log
+            /tmp/emulator-tcp-*.log
+            /tmp/ui-tcp-*.xml
+            /tmp/wifichat-emu-web.log
+            /tmp/wifichat-emu-observer.log
+            /tmp/wifichat-emu-web.status
+          if-no-files-found: warn
+          retention-days: 7
+

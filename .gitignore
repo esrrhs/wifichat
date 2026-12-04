@@ -13,3 +13,4 @@ android/app/libs/*.jar
 .workbuddy/
 
 scripts/e2e/node_modules/
+android/scripts/kvm_vcpu_probe

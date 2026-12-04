@@ -210,13 +210,30 @@ make boardsrv-e2e
 #            LISTEN=127.0.0.1:17480 ROOM=e2e KEY=secret bash scripts/ci_boardsrv_e2e.sh
 ```
 
-CI (`.github/workflows/ci.yml`) runs `go test`, the existing sim-driver smoke, and this boardsrv interop script on every push and pull request.
+CI (`.github/workflows/ci.yml`) runs, on every push and pull request:
 
-A separate workflow (`.github/workflows/emulator-pair.yml`) boots two Android emulators and checks the **shared-folder mock radio**, not the TCP board server. A default GitHub-hosted job that also boots two emulators for boardsrv TCP is not included: it would roughly double already-heavy emulator CI time, needs KVM, and is more brittle than the CLI/web path that covers the same engine, protocol, and WASM UI. To try TCP on two local emulators after `make android-apk` (needs JDK 17, Android SDK/NDK, and `/dev/kvm`):
+* `go vet`, `go test -race`, and the sim-driver smoke test
+* `scripts/ci_boardsrv_e2e.sh` — two CLI clients plus CLI ↔ web WASM chat over boardsrv
+* Android unit tests and a debug APK build
+* two Android emulators chatting over boardsrv TCP, then one emulator ↔ the web WASM UI
+
+A separate workflow (`.github/workflows/emulator-pair.yml`) still boots two emulators for the **shared-folder mock radio** (not boardsrv).
+
+To run the boardsrv emulator checks locally after `make android-apk` (JDK 17, Android SDK/NDK):
 
 ```bash
 bash android/scripts/ci_boardsrv_emulator_pair.sh
+# Reuse already-running AVDs (do not boot or kill them):
+BOOT_EMULATORS=0 KEEP_EMULATORS=1 EMU_ACCEL=off bash android/scripts/ci_boardsrv_emulator_pair.sh
+# CLI/web only, no emulators:
+make boardsrv-e2e
 ```
+
+The app reaches the host boardsrv through `adb reverse` at `127.0.0.1:<port>` (default 17480). Do not rely on `10.0.2.2` alone: some AVDs have `eth0`/`wlan0` down and no default route. Reverse is re-applied after every `adb root` (restarting adbd drops forwards).
+
+Message delivery is checked first by a host CLI observer (`bin/wifichat chat -d tcp`) in the same room, using the same engine as the app and the web WASM UI. Emulator uiautomator dumps are best-effort only: two TCG guests can surface a “Process system isn't responding” dialog that hides the chat UI. The script dismisses that dialog and throttles UI dumps.
+
+The emulator script uses KVM when `KVM_CREATE_VCPU` actually works (the default on GitHub-hosted `ubuntu-latest` runners). Some nested-KVM hosts report `/dev/kvm` as usable but hang creating a vCPU; in that case it falls back to TCG (`ANDROID_I_WANT_MY_TCG=yes -accel off`, slower to boot). Override with `EMU_ACCEL=on` or `EMU_ACCEL=off`. After install it AOT-compiles the APK (`cmd package compile -m speed`) so a cold Compose start does not ANR the TCP service. Already-running AVDs can be reused with `BOOT_EMULATORS=0`.
 
 ### Android App
 

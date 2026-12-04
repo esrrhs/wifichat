@@ -10,11 +10,8 @@ on:
 # exposes /dev/kvm, which this job needs; it will be very slow or fail
 # without hardware virtualization.
 # This job covers the shared-folder mock radio, not the TCP board server.
-# boardsrv TCP interop is exercised on every CI run by scripts/ci_boardsrv_e2e.sh
-# (dual CLI + CLI↔web WASM). A second default emulator job for TCP is omitted
-# because it would roughly double already-heavy emulator time and is more
-# brittle than the CLI/web path that uses the same engine and protocol.
-# Locally: bash android/scripts/ci_boardsrv_emulator_pair.sh
+# boardsrv TCP + emulator↔web is a separate job in ci.yml
+# (android/scripts/ci_boardsrv_emulator_pair.sh).
 jobs:
   emulator-pair:
     name: Shared-folder mock on two emulators
