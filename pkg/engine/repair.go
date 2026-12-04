@@ -181,7 +181,10 @@ func (e *Engine) gapReqPendingLocked(scope relScope) bool {
 }
 
 func (e *Engine) tickRepairs() {
-	if e.opts.Stealth {
+	e.mu.Lock()
+	stealth := e.opts.Stealth
+	e.mu.Unlock()
+	if stealth {
 		return
 	}
 	type pending struct {
@@ -418,6 +421,10 @@ func (e *Engine) queueRetransmit(m sentMsg) error {
 	}
 	job.msgID = m.id
 	job.msgScope = scope
+	if m.kind == protocol.KindFileBlock || m.kind == protocol.KindFile {
+		job.fileTotal = int(m.fileSize)
+		job.filePlain = len(m.fileData)
+	}
 	e.enqueueJob(job)
 	return nil
 }
