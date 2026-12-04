@@ -94,25 +94,39 @@ boot_emulator() {
     echo "$serial"
     return 0
   fi
-  log "booting $name on port $port"
+  command -v "$EMULATOR" >/dev/null || die "emulator binary not found: $EMULATOR"
+  rm -f "$HOME/.android/avd/${name}.avd/"*.lock
+  log "booting $name on port $port (accel=${ACCEL:-on} gpu=swiftshader)"
+  if [[ "${ACCEL:-on}" == "off" ]]; then
+    export ANDROID_I_WANT_MY_TCG=yes
+  fi
+  # Same flags as ci_boardsrv_emulator_pair.sh: swiftshader, optional KVM,
+  # and -feature -Vulkan. Bare wait-for-device can hang forever if the
+  # guest never appears, so wrap it in timeout(1).
   "$EMULATOR" -avd "$name" -port "$port" -no-window -no-audio -no-boot-anim \
-    -gpu swiftshader_indirect -no-snapshot -memory "$MEM" \
-    -cores 2 >/tmp/emulator-"$name".log 2>&1 &
+    -gpu swiftshader -accel "${ACCEL:-on}" \
+    -no-snapshot-load -no-snapshot-save \
+    -memory "$MEM" -cores 2 \
+    -camera-back none -camera-front none \
+    -feature -Vulkan \
+    >/tmp/emulator-"$name".log 2>&1 &
   echo $! > /tmp/emulator-"$name".pid
-  local i=0
+  local i=0 boot
   while (( i < 120 )); do
-    if "$ADB" -s "$serial" wait-for-device >/dev/null 2>&1; then
-      local boot
-      boot="$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
-      if [[ "$boot" == "1" ]]; then
-        echo "$serial"
-        return 0
-      fi
+    if [[ -f /tmp/emulator-"$name".pid ]] && ! kill -0 "$(cat /tmp/emulator-"$name".pid)" 2>/dev/null; then
+      die "emulator $name exited early (see /tmp/emulator-$name.log)"
+    fi
+    timeout 5 "$ADB" -s "$serial" wait-for-device >/dev/null 2>&1 || true
+    boot="$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+    if [[ "$boot" == "1" ]]; then
+      log "$serial booted"
+      echo "$serial"
+      return 0
     fi
     sleep 2
     i=$((i + 1))
   done
-  die "emulator $name did not boot in time"
+  die "emulator $name did not boot in time (see /tmp/emulator-$name.log)"
 }
 
 wake() {
@@ -122,8 +136,8 @@ wake() {
 ui_texts() {
   local serial="$1"
   local dest="/tmp/ui-${serial}.xml"
-  "$ADB" -s "$serial" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" pull /sdcard/ui.xml "$dest" >/dev/null 2>&1 || true
+  timeout 25 "$ADB" -s "$serial" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  timeout 15 "$ADB" -s "$serial" pull /sdcard/ui.xml "$dest" >/dev/null 2>&1 || true
   python3 - "$dest" << 'PY'
 import re,sys
 p=sys.argv[1]
@@ -290,9 +304,20 @@ fi
 
 # ---- emulators -----------------------------------------------------------
 if [[ "$BOOT_EMULATORS" == "1" ]]; then
-  need_kvm || log "WARNING: /dev/kvm not usable; emulators may be very slow or fail"
+  if [[ -n "${EMU_ACCEL:-}" ]]; then
+    ACCEL="$EMU_ACCEL"
+  elif need_kvm; then
+    ACCEL=on
+  else
+    ACCEL=off
+    log "WARNING: /dev/kvm not usable; falling back to TCG"
+  fi
+  export ACCEL
+  if [[ "$ACCEL" == "off" ]]; then
+    export ANDROID_I_WANT_MY_TCG=yes
+  fi
   pin_avd_home
-  log "ANDROID_AVD_HOME=$ANDROID_AVD_HOME avdmanager=${AVDMANAGER:-missing}"
+  log "ANDROID_AVD_HOME=$ANDROID_AVD_HOME avdmanager=${AVDMANAGER:-missing} accel=$ACCEL"
   ensure_avd "$AVD_A"
   ensure_avd "$AVD_B"
   SERIAL_A="$(boot_emulator "$AVD_A" 5554)"

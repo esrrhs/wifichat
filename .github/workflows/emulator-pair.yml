@@ -82,6 +82,7 @@ jobs:
           cd android && ./gradlew :app:assembleDebug --stacktrace
 
       - name: Run dual-emulator shared-folder checks
+        timeout-minutes: 30
         run: |
           export HOST_DIR="$RUNNER_TEMP/wifichat-mock-air"
           export BOOT_EMULATORS=1
