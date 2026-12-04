@@ -141,6 +141,7 @@ fun ChatScreen(
                 it.kind == WifiChatService.ChatLine.Kind.PROGRESS ||
                     (it.direct && (dmPeerId == null || it.targetPeer == dmPeerId || it.peerId == dmPeerId))
             }
+            ChatTab.BOARDS -> emptyList()
         }
     }
 

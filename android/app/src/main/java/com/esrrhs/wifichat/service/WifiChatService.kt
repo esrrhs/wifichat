@@ -308,8 +308,10 @@ class WifiChatService : Service() {
                     startLink(nick, key, stealth, rxOnly, prefix, transport, tcpServer, tcpRoom)
                 }
             }
-            ACTION_MOCK_SEND -> {
-                if (MockAir.enabled || _state.value.mocked) {
+            ACTION_SEND, ACTION_MOCK_SEND -> {
+                // ACTION_SEND is the adb/CI hook for any transport (Wi-Fi, TCP, mock).
+                // ACTION_MOCK_SEND stays for the existing mock-radio emulator script.
+                if (intent.action == ACTION_SEND || MockAir.enabled || _state.value.mocked) {
                     val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
                     if (text.isNotBlank()) sendText(text)
                 }
@@ -981,6 +983,7 @@ class WifiChatService : Service() {
 
         const val ACTION_START = "com.esrrhs.wifichat.START"
         const val ACTION_STOP = "com.esrrhs.wifichat.STOP"
+        const val ACTION_SEND = "com.esrrhs.wifichat.SEND"
         const val ACTION_MOCK_SEND = "com.esrrhs.wifichat.MOCK_SEND"
         const val ACTION_MOCK_SEND_FILE = "com.esrrhs.wifichat.MOCK_SEND_FILE"
         const val EXTRA_NICK = "nick"

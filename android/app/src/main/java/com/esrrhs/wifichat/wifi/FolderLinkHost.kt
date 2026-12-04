@@ -58,6 +58,7 @@ class FolderLinkHost(
     @Volatile private var bssid: String = bssid
     private val closed = AtomicBoolean(false)
     @Volatile private var lastFrame: String? = null
+    @Volatile private var lastScanJson: String = "[]"
 
     private val keepThread = Thread({
         while (!closed.get()) {

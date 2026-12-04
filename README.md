@@ -202,6 +202,20 @@ Requires Go 1.26+:
 ```bash
 make build    # builds bin/wifichat
 make test     # runs unit & integration tests with -race
+make boardsrv-e2e
+# Dual CLI chat over boardsrv, then a CLI client ↔ the web WASM UI in headless
+# Chrome. Needs Node.js and Chrome/Chromium (or set CHROME_PATH). First run
+# installs playwright-core into scripts/e2e/node_modules.
+# Shortcuts: SKIP_WEB=1 bash scripts/ci_boardsrv_e2e.sh   # CLI pair only
+#            LISTEN=127.0.0.1:17480 ROOM=e2e KEY=secret bash scripts/ci_boardsrv_e2e.sh
+```
+
+CI (`.github/workflows/ci.yml`) runs `go test`, the existing sim-driver smoke, and this boardsrv interop script on every push and pull request.
+
+A separate workflow (`.github/workflows/emulator-pair.yml`) boots two Android emulators and checks the **shared-folder mock radio**, not the TCP board server. A default GitHub-hosted job that also boots two emulators for boardsrv TCP is not included: it would roughly double already-heavy emulator CI time, needs KVM, and is more brittle than the CLI/web path that covers the same engine, protocol, and WASM UI. To try TCP on two local emulators after `make android-apk` (needs JDK 17, Android SDK/NDK, and `/dev/kvm`):
+
+```bash
+bash android/scripts/ci_boardsrv_emulator_pair.sh
 ```
 
 ### Android App

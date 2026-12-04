@@ -47,6 +47,23 @@ jobs:
           wait $RECV_PID
           grep -q "ci-ssid-smoke-ok" /tmp/wc_recv.log
 
+      - name: Build board server and web WASM
+        run: make boardsrv
+
+      - name: Set up Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+
+      - name: boardsrv dual-CLI chat and CLI ↔ web WASM interop
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: |
+          if [ -z "${CHROME_PATH}" ] || [ ! -x "${CHROME_PATH}" ]; then
+            export CHROME_PATH="$(command -v chrome || command -v google-chrome || command -v google-chrome-stable || true)"
+          fi
+          echo "Using Chrome: ${CHROME_PATH}"
+          bash scripts/ci_boardsrv_e2e.sh
+
   android-test:
     name: Android Unit Tests
     runs-on: ubuntu-latest

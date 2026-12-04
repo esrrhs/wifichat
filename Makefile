@@ -1,4 +1,4 @@
-.PHONY: all build test clean run android android-apk android-aab mockair mockairfs boardsrv web
+.PHONY: all build test clean run android android-apk android-aab mockair mockairfs boardsrv web boardsrv-e2e
 
 BINARY=bin/wifichat
 
@@ -51,3 +51,7 @@ web:
 boardsrv: web
 	@mkdir -p bin
 	go build -o bin/boardsrv ./cmd/boardsrv
+
+# Dual CLI clients + CLI↔web WASM chat over boardsrv (needs Chrome/Chromium).
+boardsrv-e2e: boardsrv build
+	bash scripts/ci_boardsrv_e2e.sh

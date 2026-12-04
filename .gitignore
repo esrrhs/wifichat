@@ -11,3 +11,5 @@ android/app/libs/*.jar
 
 # local agent workspace data (memory, scratch files)
 .workbuddy/
+
+scripts/e2e/node_modules/
