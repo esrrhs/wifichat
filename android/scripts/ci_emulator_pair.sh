@@ -426,19 +426,34 @@ FILE_NAME="mock-block-$(date +%s).bin"
 FILE_PATH="/data/local/tmp/$FILE_NAME"
 "$ADB" -s "$SERIAL_A" shell "dd if=/dev/urandom of=$FILE_PATH bs=1024 count=4 && chmod 644 $FILE_PATH && ls -l $FILE_PATH"
 mock_send_file "$SERIAL_A" "$FILE_PATH"
-sleep 10
+# 4 KiB over 255-byte mock frames plus handshake/repair is often 20–40s.
+# A single 10s sleep failed CI with the transfer still at 90% (ETA 2s).
+FILE_WAIT="${FILE_WAIT:-60}"
 wake "$SERIAL_A"; wake "$SERIAL_B"
 tap_label "$SERIAL_B" "Public" || true
-sleep 1
-if has_text "$SERIAL_B" "$FILE_NAME"; then
-  log "PASS: public file arrived in bob's UI"
-else
-  if "$ADB" -s "$SERIAL_B" logcat -d | grep -F -q "$FILE_NAME"; then
-    log "PASS: public file arrived in logcat"
-  else
-    ui_texts "$SERIAL_B" || true
-    die "file $FILE_NAME did not arrive on bob"
+file_arrived=0
+file_via=""
+i=0
+while (( i < FILE_WAIT )); do
+  if "$ADB" -s "$SERIAL_B" logcat -d 2>/dev/null | grep -F -q "$FILE_NAME"; then
+    file_arrived=1
+    file_via="logcat"
+    break
   fi
+  # UI dumps are slower and can ANR; check every few seconds only.
+  if (( i % 6 == 0 )) && has_text "$SERIAL_B" "$FILE_NAME"; then
+    file_arrived=1
+    file_via="UI"
+    break
+  fi
+  sleep 2
+  i=$((i + 2))
+done
+if [[ "$file_arrived" == "1" ]]; then
+  log "PASS: public file arrived in bob's $file_via"
+else
+  ui_texts "$SERIAL_B" || true
+  die "file $FILE_NAME did not arrive on bob after ${FILE_WAIT}s"
 fi
 screencap "$SERIAL_A" "/workspace/wifichat-emu-alice-file.png"
 screencap "$SERIAL_B" "/workspace/wifichat-emu-bob-file.png"
