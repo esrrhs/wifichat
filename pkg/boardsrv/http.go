@@ -35,6 +35,15 @@ func (s *Server) handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, jsonInfo(s.cfg.FrameLen, s.cfg.MaxMembers))
 	})
+	wasmSize := int64(0)
+	if info, err := fs.Stat(webFS, "web/wifichat.wasm"); err == nil {
+		wasmSize = info.Size()
+	}
+	mux.HandleFunc("/wifichat.wasm.size", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, itoa64(wasmSize))
+	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
 	mux.HandleFunc("/r/", s.handleRoomOrWS)
 	static, err := fs.Sub(webFS, "web")
@@ -50,11 +59,11 @@ func jsonInfo(frameLen, maxMembers int) string {
 	return `{"frame_len":` + itoa(frameLen) + `,"max_members":` + itoa(maxMembers) + `}`
 }
 
-func itoa(n int) string {
+func itoa64(n int64) string {
 	if n == 0 {
 		return "0"
 	}
-	var b [16]byte
+	var b [24]byte
 	i := len(b)
 	neg := n < 0
 	if neg {
@@ -70,6 +79,10 @@ func itoa(n int) string {
 		b[i] = '-'
 	}
 	return string(b[i:])
+}
+
+func itoa(n int) string {
+	return itoa64(int64(n))
 }
 
 func (s *Server) handleRoomOrWS(w http.ResponseWriter, r *http.Request) {

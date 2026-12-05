@@ -18,6 +18,18 @@ button.secondary{background:#2a3442;color:var(--ink)}
 .bar{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin:1rem 0 .8rem}
 .bar .meta:first-child{flex:1}
 .hidden{display:none !important}
+.loading-card{max-width:34rem;margin:2.5rem auto;background:#141a22;border:1px solid #26313f;border-radius:12px;padding:1.2rem 1.3rem;box-shadow:0 12px 40px #0004}
+.loading-head{display:flex;align-items:baseline;justify-content:space-between;gap:1rem}
+.loading-head h2{margin:0;color:var(--warn);font-size:1.05rem}
+.loading-head strong{font-variant-numeric:tabular-nums;color:var(--acc);font-size:1.35rem}
+.loading-stage{margin:.8rem 0 .5rem;color:var(--ink)}
+.progress{height:.7rem;background:#0c1016;border:1px solid #314055;border-radius:99px;overflow:hidden}
+.progress-fill{height:100%;width:0;background:linear-gradient(90deg,#4e8e63,var(--acc));transition:width .12s linear}
+.loading-detail{margin:.55rem 0 .7rem;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+.loading-card .hint{margin:.3rem 0 .8rem}
+.loading-card.is-error{border-color:#8d4b4b}
+.loading-card.is-error .loading-stage{color:#ff9b9b}
+.loading-card.is-error .progress-fill{background:#8d4b4b}
 .workspace{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:1rem;align-items:start}
 .panel{min-width:0;background:#141a22;border:1px solid #26313f;border-radius:12px;padding:.9rem}
 .panel h2{margin:0 0 .7rem;font-size:1rem;color:var(--warn)}

@@ -17,6 +17,19 @@
       <button id="btn-settings" type="button" class="secondary small">Settings</button>
     </div>
   </header>
+  <section class="loading-card" id="loading-panel" aria-live="polite">
+    <div class="loading-head">
+      <h2>Preparing encrypted chat</h2>
+      <strong id="loading-percent">0%</strong>
+    </div>
+    <p class="loading-stage" id="loading-stage">Downloading the WiFiChat engine…</p>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="loading-progress">
+      <div class="progress-fill" id="loading-fill"></div>
+    </div>
+    <p class="loading-detail" id="loading-detail">Connecting to the server…</p>
+    <p class="hint">The first download is about 2.4 MB compressed. Keep this tab open while the engine downloads and initializes.</p>
+    <button id="btn-retry" type="button" class="hidden">Retry</button>
+  </section>
   <section class="join hidden" id="join-panel">
     <label>Room <input id="room" placeholder="lobby" autocomplete="off"></label>
     <label>Nick <input id="nick" placeholder="optional" autocomplete="off"></label>

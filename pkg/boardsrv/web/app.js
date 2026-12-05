@@ -4,6 +4,9 @@
   const roomInput = $("room"), nickInput = $("nick"), keyInput = $("key");
   const statusEl = $("status"), logEl = $("log"), boardsEl = $("boards"), metaEl = $("meta"), connEl = $("conn");
   const joinPanel = $("join-panel"), barEl = $("bar"), workspaceEl = $("workspace"), composerEl = $("composer");
+  const loadingPanel = $("loading-panel"), loadingStage = $("loading-stage"), loadingDetail = $("loading-detail");
+  const loadingPercent = $("loading-percent"), loadingProgress = $("loading-progress"), loadingFill = $("loading-fill");
+  const retryButton = $("btn-retry");
   const params = new URLSearchParams(location.search);
   const fragParams = new URLSearchParams(location.hash.replace(/^#/, ""));
   const pathRoom = (location.pathname.match(/^\/r\/([^/]+)/) || [])[1];
@@ -56,7 +59,47 @@
   }
 
   function setStatus(msg) { statusEl.textContent = msg || ""; }
+  function fmtBytes(n) {
+    if (!Number.isFinite(n) || n < 0) n = 0;
+    return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" :
+      n >= 1024 ? Math.round(n / 1024) + " KB" : Math.round(n) + " B";
+  }
+  function fmtDuration(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "—";
+    return sec < 60 ? Math.ceil(sec) + "s left" : Math.ceil(sec / 60) + " min left";
+  }
+  function setLoadingProgress(loaded, total, startedAt) {
+    const pct = total > 0 ? Math.min(97, Math.round(loaded / total * 97)) : Math.min(90, Math.round(loaded / (8 * 1024 * 1024) * 90));
+    loadingFill.style.width = pct + "%";
+    loadingPercent.textContent = pct + "%";
+    loadingProgress.setAttribute("aria-valuenow", String(pct));
+    const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);
+    const speed = loaded / elapsed;
+    const eta = total > loaded && speed > 0 ? fmtDuration((total - loaded) / speed) : "Finishing…";
+    loadingDetail.textContent = fmtBytes(loaded) + (total > 0 ? " / " + fmtBytes(total) : " received") +
+      " · " + fmtBytes(speed) + "/s · " + eta;
+  }
+  function setLoadingStage(text) { loadingStage.textContent = text; }
+  function showLoading() {
+    loadingPanel.classList.remove("hidden", "is-error");
+    retryButton.classList.add("hidden");
+    loadingFill.style.width = "0%";
+    loadingPercent.textContent = "0%";
+    loadingProgress.setAttribute("aria-valuenow", "0");
+    setLoadingStage("Downloading the WiFiChat engine…");
+    loadingDetail.textContent = "Connecting to the server…";
+  }
+  function hideLoading() { loadingPanel.classList.add("hidden"); }
+  function showLoadingError(msg) {
+    loadingPanel.classList.remove("hidden");
+    loadingPanel.classList.add("is-error");
+    joinPanel.classList.add("hidden");
+    retryButton.classList.remove("hidden");
+    setLoadingStage("Could not start WiFiChat");
+    loadingDetail.textContent = msg;
+  }
   function showMain(viewMode) {
+    hideLoading();
     joinPanel.classList.add("hidden");
     barEl.classList.remove("hidden");
     workspaceEl.classList.remove("hidden");
@@ -64,6 +107,7 @@
     updateConn();
   }
   function openSettings() {
+    hideLoading();
     roomInput.value = current.room;
     nickInput.value = current.nick;
     keyInput.value = current.key;
@@ -190,7 +234,7 @@
   }
   function fail(err) {
     const msg = String(err && err.message || err);
-    openSettings();
+    showLoadingError(msg);
     setStatus("Error: " + msg);
   }
 
@@ -202,11 +246,44 @@
       wasmReady = (async () => {
         if (typeof Go !== "function") throw new Error("wasm_exec.js missing — build the web WASM (make web)");
         const go = new Go();
+        const startedAt = performance.now();
+        // nginx gzips the WASM with chunked encoding, so the browser cannot
+        // see the compressed Content-Length. Our tiny endpoint reports the
+        // decoded size; the response stream then gives exact byte progress.
+        const sizePromise = fetch("/wifichat.wasm.size")
+          .then((r) => r.ok ? r.text() : Promise.reject(new Error("size unavailable")))
+          .then((v) => Number(v) || 0)
+          .catch(() => 0);
         const res = await fetch("/wifichat.wasm");
         if (!res.ok) throw new Error("wifichat.wasm not found — run make web");
-        const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), go.importObject);
+        const total = await sizePromise;
+        let bytes;
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let loaded = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.byteLength;
+            setLoadingProgress(loaded, total, startedAt);
+          }
+          bytes = new Uint8Array(loaded);
+          let offset = 0;
+          for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+        } else {
+          bytes = new Uint8Array(await res.arrayBuffer());
+          setLoadingProgress(bytes.byteLength, total, startedAt);
+        }
+        setLoadingStage("Compiling the WebAssembly engine…");
+        setLoadingProgress(total || bytes.byteLength, total || bytes.byteLength, startedAt);
+        const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
         go.run(instance);
         if (!globalThis.wifichat) throw new Error("WASM loaded but wifichat API missing");
+        loadingFill.style.width = "100%";
+        loadingPercent.textContent = "100%";
+        loadingProgress.setAttribute("aria-valuenow", "100");
         goApi = globalThis.wifichat;
         return goApi;
       })();
@@ -215,9 +292,12 @@
   }
 
   async function connectChat(opts) {
+    showLoading();
     setStatus("Connecting…");
     try {
       const api = await loadWasm();
+      setLoadingStage("Joining the encrypted room…");
+      loadingDetail.textContent = "Room " + opts.room + " · key " + opts.key.slice(0, 6) + "…";
       await api.connect({
         url: wsURL(),
         room: opts.room,
@@ -267,6 +347,7 @@
   }
 
   $("btn-settings").addEventListener("click", () => openSettings());
+  retryButton.addEventListener("click", () => location.reload());
   $("btn-invite").addEventListener("click", async () => {
     const link = location.href;
     try {
