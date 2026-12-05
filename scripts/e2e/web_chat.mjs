@@ -66,12 +66,10 @@ page.on("console", (msg) => console.log("[browser]", msg.type(), msg.text()));
 page.on("pageerror", (err) => console.log("[pageerror]", err.message));
 
 try {
-  const url = `${baseURL.replace(/\/$/, "")}/r/${encodeURIComponent(room)}`;
+  const url = `${baseURL.replace(/\/$/, "")}/r/${encodeURIComponent(room)}?nick=${encodeURIComponent(nick)}&key=${encodeURIComponent(key)}`;
   console.log(`>> opening ${url} with ${chromePath || "playwright chrome"}`);
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  await page.fill("#nick", nick);
-  await page.fill("#key", key);
-  await page.click("#btn-chat");
+  // The web UI auto-joins on load; nick/key come from the query string above.
 
   try {
     await page.waitForSelector("#panel-chat:not(.hidden)", { timeout: timeoutMs });
@@ -103,7 +101,7 @@ try {
   }
 
   // Boards tab should list at least two writers (cli + web) once they publish frames.
-  await page.click('.tabs [data-tab="boards"]');
+  // Chat and boards are visible side by side; no tab switch needed.
   await page.waitForSelector("#panel-boards:not(.hidden)");
   const start = Date.now();
   let boardCount = 0;

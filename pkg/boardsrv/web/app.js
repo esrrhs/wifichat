@@ -2,10 +2,11 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const roomInput = $("room"), nickInput = $("nick"), keyInput = $("key");
-  const statusEl = $("status"), logEl = $("log"), boardsEl = $("boards"), metaEl = $("meta");
+  const statusEl = $("status"), logEl = $("log"), boardsEl = $("boards"), metaEl = $("meta"), connEl = $("conn");
+  const joinPanel = $("join-panel"), barEl = $("bar"), workspaceEl = $("workspace"), composerEl = $("composer");
+  const params = new URLSearchParams(location.search);
   const pathRoom = (location.pathname.match(/^\/r\/([^/]+)/) || [])[1];
-  if (pathRoom) roomInput.value = decodeURIComponent(pathRoom);
-  else roomInput.value = "lobby";
+  const roomPattern = /^[A-Za-z0-9._:-]+$/;
 
   let mode = null; // "chat" | "view"
   let ws = null;
@@ -13,21 +14,35 @@
   let goApi = null;
   let boards = new Map();
   let frameLen = 0, members = 0, maxMembers = 0, selfId = "";
+  let current = { room: "lobby", nick: "", key: "", id: "" };
+
+  function randomID(prefix) {
+    const a = new Uint8Array(6);
+    crypto.getRandomValues(a);
+    return prefix + "-" + [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  function randomNick(id) { return "guest-" + id.slice(-6); }
 
   function setStatus(msg) { statusEl.textContent = msg || ""; }
-  function showMain(tab) {
-    $("join-panel").classList.add("hidden");
-    $("tabs").classList.remove("hidden");
-    selectTab(tab || "chat");
+  function showMain(viewMode) {
+    joinPanel.classList.add("hidden");
+    barEl.classList.remove("hidden");
+    workspaceEl.classList.remove("hidden");
+    composerEl.classList.toggle("hidden", viewMode === "view");
+    updateConn();
   }
-  function selectTab(tab) {
-    document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    $("panel-chat").classList.toggle("hidden", tab !== "chat");
-    $("panel-boards").classList.toggle("hidden", tab !== "boards");
-    if (tab === "boards") renderBoards();
+  function openSettings() {
+    roomInput.value = current.room;
+    nickInput.value = current.nick;
+    keyInput.value = current.key;
+    joinPanel.classList.remove("hidden");
   }
-  document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
-
+  function updateConn() {
+    if (!mode) { connEl.textContent = ""; return; }
+    const who = current.nick || "anon";
+    const privacy = current.key ? "private room" : "open room";
+    connEl.textContent = (mode === "chat" ? "Chatting" : "Viewing") + " as " + who + " in " + current.room + " · " + privacy;
+  }
   function wsURL() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     return proto + "//" + location.host + "/ws";
@@ -74,7 +89,7 @@
       const id = parts[0], rev = +parts[1], b64 = parts[2] === "-" ? "" : parts[2];
       let bytes = [];
       try { bytes = b64 ? [...atob(b64)].map((c) => c.charCodeAt(0)) : []; } catch {}
-      boards.set(id, { id, rev, bytes, own: id === selfId, ts: Date.now() });
+      boards.set(id, { id, rev, bytes, text: bytesToText(bytes), own: id === selfId, ts: Date.now() });
       renderBoards();
     } else if (cmd === "GONE") {
       boards.delete(rest.trim());
@@ -99,40 +114,49 @@
     metaEl.textContent = (frameLen ? ("frame " + frameLen + " B · ") : "") + "writers " + members + "/" + maxMembers;
   }
   function renderBoards() {
-    const items = [...boards.values()].sort((a, b) => a.id.localeCompare(b.id));
+    const items = [...boards.values()].sort((a, b) => a.own === b.own ? boardLabel(a).localeCompare(boardLabel(b)) : (a.own ? -1 : 1));
     if (!items.length) {
       boardsEl.innerHTML = "<p class='hint'>No boards yet. They appear here as soon as a client publishes.</p>";
       return;
     }
     boardsEl.innerHTML = items.map((b) => {
-      const hex = b.bytes.map((x) => x.toString(16).padStart(2, "0")).join(" ");
+      const text = b.text || bytesToText(b.bytes || []);
       const age = Math.max(0, Math.round((Date.now() - b.ts) / 1000));
-      return `<article class="board" data-id="${esc(b.id)}">
-        <header><span>${esc(b.id)}${b.own ? " (you)" : ""}</span><span>rev ${b.rev} · ${age}s ago</span></header>
-        <div class="hex">${hex || "(empty)"}</div>
+      return `<article class="board${b.own ? " own" : ""}" data-id="${esc(b.id)}" title="${esc(b.id)}">
+        <header><span>${esc(boardLabel(b))}${b.own ? " · you" : ""}</span><span>rev ${b.rev} · ${age}s ago</span></header>
+        <div class="ssid">${esc(text) || "(empty)"}</div>
       </article>`;
     }).join("");
   }
+  function boardLabel(b) {
+    if (b.own) return current.nick || "you";
+    const suffix = String(b.id || "").replace(/^web-/, "").slice(-6);
+    return suffix ? "guest-" + suffix : (b.id || "anon");
+  }
+  function bytesToText(bytes) {
+    return (bytes || []).map((x) => String.fromCharCode(x)).join("");
+  }
   function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c])); }
-  function newID(prefix) {
-    const a = new Uint8Array(6);
-    crypto.getRandomValues(a);
-    return prefix + "-" + [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
+  function hexToBytes(hex) {
+    const clean = (hex || "").replace(/\s+/g, "");
+    const out = [];
+    for (let i = 0; i < clean.length; i += 2) out.push(parseInt(clean.slice(i, i + 2), 16));
+    return out;
+  }
+  function appendLog(nick, text, mine, sys) {
+    const div = document.createElement("div");
+    div.className = sys ? "sys" : (mine ? "me" : "peer");
+    div.textContent = sys ? text : ((nick || "anon") + ": " + text);
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function fail(err) {
+    const msg = String(err && err.message || err);
+    openSettings();
+    setStatus("Error: " + msg);
   }
 
-  setInterval(() => { if (!$("panel-boards").classList.contains("hidden")) renderBoards(); }, 1000);
-
-  $("btn-view").addEventListener("click", async () => {
-    const room = (roomInput.value || "lobby").trim();
-    if (!/^[A-Za-z0-9._:-]+$/.test(room)) { setStatus("Invalid room name"); return; }
-    setStatus("Connecting…");
-    try {
-      ws = await connectViewer(room, newID("web"));
-      mode = "view";
-      showMain("boards");
-      setStatus("");
-    } catch (e) { setStatus(String(e.message || e)); }
-  });
+  setInterval(() => { if (!workspaceEl.classList.contains("hidden")) renderBoards(); }, 1000);
 
   async function loadWasm() {
     if (goApi) return goApi;
@@ -152,25 +176,27 @@
     return wasmReady;
   }
 
-  $("btn-chat").addEventListener("click", async () => {
-    const room = (roomInput.value || "lobby").trim();
-    if (!/^[A-Za-z0-9._:-]+$/.test(room)) { setStatus("Invalid room name"); return; }
-    setStatus("Loading chat engine…");
+  async function connectChat(opts) {
+    setStatus("Connecting…");
     try {
       const api = await loadWasm();
       await api.connect({
         url: wsURL(),
-        room,
-        nick: nickInput.value.trim(),
-        key: keyInput.value,
-        id: newID("web"),
+        room: opts.room,
+        nick: opts.nick,
+        key: opts.key,
+        id: opts.id,
       });
-      mode = "chat";
       goApi = api;
+      current = opts;
+      mode = "chat";
       api.onChat((ev) => appendLog(ev.nick || ev.peerId, ev.text, ev.mine));
       api.onEvent((msg) => appendLog("", msg, false, true));
       api.onBoards((list) => {
-        boards = new Map((list || []).map((b) => [b.id, { id: b.id, rev: b.rev || 0, bytes: hexToBytes(b.hex || ""), own: !!b.own, ts: Date.now() }]));
+        // boardsrv snapshot already carries our own board; skip the engine's
+        // per-slot self:* mirror to avoid showing the same board twice.
+        const rows = (list || []).filter((b) => !String(b.id || "").startsWith("self:"));
+        boards = new Map(rows.map((b) => [b.id, { id: b.id, rev: b.rev || 0, bytes: hexToBytes(b.hex || ""), text: b.ssid || bytesToText(hexToBytes(b.hex || "")), own: !!b.own, ts: Date.now() }]));
         frameLen = api.frameLen && api.frameLen() || frameLen;
         updateMeta();
         renderBoards();
@@ -185,40 +211,73 @@
       }
       showMain("chat");
       setStatus("");
-    } catch (e) { setStatus(String(e.message || e)); }
-  });
+      renderBoards();
+    } catch (e) { fail(e); }
+  }
 
-  function hexToBytes(hex) {
-    const clean = (hex || "").replace(/\s+/g, "");
-    const out = [];
-    for (let i = 0; i < clean.length; i += 2) out.push(parseInt(clean.slice(i, i + 2), 16));
-    return out;
+  async function connectView(room, id) {
+    setStatus("Connecting…");
+    try {
+      ws = await connectViewer(room, id);
+      current = { room, nick: "viewer-" + id.slice(-6), key: "", id };
+      mode = "view";
+      goApi = null;
+      showMain("view");
+      appendLog("", "Read-only board view — chat input disabled.", false, true);
+      setStatus("");
+    } catch (e) { fail(e); }
   }
-  function appendLog(nick, text, mine, sys) {
-    const div = document.createElement("div");
-    div.className = sys ? "sys" : (mine ? "me" : "peer");
-    div.textContent = sys ? text : ((nick || "anon") + ": " + text);
-    logEl.appendChild(div);
-    logEl.scrollTop = logEl.scrollHeight;
-  }
+
+  $("btn-settings").addEventListener("click", () => openSettings());
+  $("btn-chat").addEventListener("click", () => {
+    const room = (roomInput.value || "lobby").trim();
+    if (!roomPattern.test(room)) { setStatus("Invalid room name"); return; }
+    const id = randomID("web");
+    const nick = (nickInput.value.trim() || randomNick(id));
+    connectChat({ room, nick, key: keyInput.value, id });
+  });
+  $("btn-view").addEventListener("click", () => {
+    const room = (roomInput.value || "lobby").trim();
+    if (!roomPattern.test(room)) { setStatus("Invalid room name"); return; }
+    connectView(room, randomID("web"));
+  });
 
   $("composer").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("draft").value.trim();
     if (!text || !goApi) return;
     goApi.send(text);
+    appendLog(current.nick || "you", text, true);
     $("draft").value = "";
   });
 
-  $("btn-leave").addEventListener("click", () => {
+  function disconnect() {
     try { goApi && goApi.disconnect && goApi.disconnect(); } catch {}
     try { ws && ws.close(); } catch {}
     goApi = null; ws = null; mode = null; boards = new Map();
-    $("tabs").classList.add("hidden");
-    $("panel-chat").classList.add("hidden");
-    $("panel-boards").classList.add("hidden");
-    $("join-panel").classList.remove("hidden");
+    frameLen = 0; members = 0; maxMembers = 0; selfId = "";
+    barEl.classList.add("hidden");
+    workspaceEl.classList.add("hidden");
+    composerEl.classList.remove("hidden");
     logEl.innerHTML = "";
-    setStatus("Left the room.");
+    updateConn();
+  }
+  $("btn-leave").addEventListener("click", () => {
+    disconnect();
+    openSettings();
+    setStatus("Disconnected. Adjust settings or just close the tab.");
   });
+
+  // Zero-click entry: join a room as soon as the page loads.
+  (function autoJoin() {
+    let room = pathRoom || params.get("room") || "lobby";
+    if (!roomPattern.test(room)) room = "lobby";
+    const id = randomID("web");
+    const nick = (params.get("nick") || randomNick(id)).trim() || randomNick(id);
+    const key = params.get("key") || "";
+    roomInput.value = room;
+    nickInput.value = nick;
+    keyInput.value = key;
+    connectChat({ room, nick, key, id });
+  })();
 })();

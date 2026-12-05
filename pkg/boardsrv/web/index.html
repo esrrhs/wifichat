@@ -8,10 +8,13 @@
 </head>
 <body>
   <header>
-    <h1>WiFiChat</h1>
-    <p class="sub">Self-hosted board server — same chat algorithm as the app</p>
+    <div>
+      <h1>WiFiChat</h1>
+      <p class="sub">Self-hosted board server — same chat algorithm as the app</p>
+    </div>
+    <button id="btn-settings" type="button" class="secondary small">Settings</button>
   </header>
-  <section class="join" id="join-panel">
+  <section class="join hidden" id="join-panel">
     <label>Room <input id="room" placeholder="lobby" autocomplete="off"></label>
     <label>Nick <input id="nick" placeholder="optional" autocomplete="off"></label>
     <label>Passphrase <input id="key" type="password" placeholder="room passphrase" autocomplete="off"></label>
@@ -19,25 +22,28 @@
       <button id="btn-chat" type="button">Join chat</button>
       <button id="btn-view" type="button" class="secondary">View boards only</button>
     </div>
-    <p class="hint">Chatters count toward the room cap. Board view is read-only and does not take a slot.</p>
+    <p class="hint">Leave nick empty for a random one; leave passphrase empty for an open room. Chatters count toward the room cap. Board view is read-only and does not take a slot.</p>
     <p class="status" id="status"></p>
   </section>
-  <nav class="tabs hidden" id="tabs">
-    <button data-tab="chat" class="active">Chat</button>
-    <button data-tab="boards">Boards</button>
+  <nav class="bar hidden" id="bar">
+    <span class="meta" id="conn"></span>
     <span class="meta" id="meta"></span>
-    <button id="btn-leave" type="button" class="secondary">Leave</button>
+    <button id="btn-leave" type="button" class="secondary small">Leave</button>
   </nav>
-  <section class="panel hidden" id="panel-chat">
-    <div id="log" class="log"></div>
-    <form id="composer">
-      <input id="draft" placeholder="Message…" autocomplete="off">
-      <button type="submit">Send</button>
-    </form>
-  </section>
-  <section class="panel hidden" id="panel-boards">
-    <div id="boards" class="boards"></div>
-  </section>
+  <main class="workspace hidden" id="workspace">
+    <section class="panel" id="panel-chat">
+      <h2>Chat</h2>
+      <div id="log" class="log"></div>
+      <form id="composer">
+        <input id="draft" placeholder="Message…" autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+    <section class="panel" id="panel-boards">
+      <h2>Boards</h2>
+      <div id="boards" class="boards"></div>
+    </section>
+  </main>
   <script src="/wasm_exec.js"></script>
   <script src="/app.js"></script>
 </body>

@@ -30,7 +30,7 @@ import (
 const (
 	DefaultAddr       = "0.0.0.0:7480"
 	DefaultPort       = 7480
-	DefaultFrameLen   = 255
+	DefaultFrameLen   = 32
 	DefaultMaxMembers = 16
 	MinFrameLen       = 14
 	MaxFrameLen       = 4096

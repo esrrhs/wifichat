@@ -179,10 +179,10 @@ The official server is a dumb board relay: it does not decrypt chat and does not
 ```bash
 # Build the server (also compiles the web WASM engine)
 make boardsrv
-./bin/boardsrv -listen :7480 -frame-len 255 -max-members 16
+./bin/boardsrv -listen :7480 -frame-len 32 -max-members 16
 
 # Or:
-./bin/wifichat serve --listen :7480 --frame-len 255 --max-members 16
+./bin/wifichat serve --listen :7480 --frame-len 32 --max-members 16
 ```
 
 Then:
