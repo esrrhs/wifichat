@@ -48,6 +48,29 @@ func waitPeers(t *testing.T, a, b *Engine) {
 	t.Fatalf("timeout waiting for mutual SSID peer discovery (a=%d b=%d)", len(a.ListPeers()), len(b.ListPeers()))
 }
 
+func TestRequirePassphraseRejectsOpenChannel(t *testing.T) {
+	med := wifi.NewSimMedium(wifi.SimConfig{Seed: 11})
+	if _, err := New(Options{Driver: med.NewDriver(1, 6), RequirePassphrase: true}); err == nil ||
+		!strings.Contains(err.Error(), "non-empty room passphrase") {
+		t.Fatalf("expected empty passphrase to be rejected, got %v", err)
+	}
+	eng, err := New(Options{
+		Driver:            med.NewDriver(1, 6),
+		Passphrase:        "secret-room",
+		RequirePassphrase: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eng.IsOpenChannel() {
+		t.Fatal("passphrase channel must not be open")
+	}
+	eng.SetPassphrase("")
+	if eng.IsOpenChannel() {
+		t.Fatal("empty passphrase must be refused after startup")
+	}
+}
+
 func TestMicroAndLongChatAndE2EEPrivacy(t *testing.T) {
 	med := wifi.NewSimMedium(wifi.SimConfig{LossProb: 0.10, Seed: 7})
 
@@ -489,7 +512,6 @@ func TestHelloMutualDiscoveryOneSlotNoDecoy(t *testing.T) {
 	t.Fatalf("1-slot NoDecoy discovery not mutual: alice sees %d, bob sees %d",
 		len(alice.ListPeers()), len(bob.ListPeers()))
 }
-
 
 func TestFileTransferReportsLiveByteProgressAndTotals(t *testing.T) {
 	med := wifi.NewSimMedium(wifi.SimConfig{Seed: 42})

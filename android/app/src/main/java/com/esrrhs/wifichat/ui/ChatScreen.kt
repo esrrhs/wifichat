@@ -1132,7 +1132,11 @@ private fun BoardGrid(
         items(boards, key = { it.id }) { b ->
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = if (b.own) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1145,7 +1149,7 @@ private fun BoardGrid(
                         style = MaterialTheme.typography.labelSmall,
                     )
                     Text(
-                        text = b.hex.ifBlank { stringResource(R.string.boards_empty_payload) }.chunked(2).joinToString(" "),
+                        text = b.ssid.ifBlank { stringResource(R.string.boards_empty_payload) },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

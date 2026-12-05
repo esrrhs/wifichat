@@ -172,14 +172,15 @@ func startSession(opts js.Value) (*session, error) {
 	}
 	s.cli = cli
 	eng, err := engine.New(engine.Options{
-		Board:         cli,
-		Nick:          nick,
-		Passphrase:    key,
-		Encoding:      ssid.ModeASCII91,
-		FrameLen:      cli.FrameLen(),
-		NoDecoy:       true,
-		DownloadDir:   "/tmp/wifichat-web",
-		HelloInterval: 8 * time.Second,
+		Board:             cli,
+		Nick:              nick,
+		Passphrase:        key,
+		RequirePassphrase: true,
+		Encoding:          ssid.ModeASCII91,
+		FrameLen:          cli.FrameLen(),
+		NoDecoy:           true,
+		DownloadDir:       "/tmp/wifichat-web",
+		HelloInterval:     8 * time.Second,
 		OnChat: func(m engine.ChatMessage) {
 			if s.onChat.Truthy() {
 				s.onChat.Invoke(js.ValueOf(map[string]any{
@@ -240,11 +241,11 @@ func callBoards(cb js.Value, list []engine.BoardView) {
 
 func boardsJSON(list []engine.BoardView) string {
 	type row struct {
-		ID    string `json:"id"`
-		Hex   string `json:"hex"`
-		Rev   uint64 `json:"rev"`
-		Own   bool   `json:"own"`
-		SSID  string `json:"ssid"`
+		ID   string `json:"id"`
+		Hex  string `json:"hex"`
+		Rev  uint64 `json:"rev"`
+		Own  bool   `json:"own"`
+		SSID string `json:"ssid"`
 	}
 	rows := make([]row, 0, len(list))
 	for _, b := range list {

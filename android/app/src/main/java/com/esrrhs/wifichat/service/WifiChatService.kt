@@ -79,6 +79,7 @@ class WifiChatService : Service() {
     data class BoardRow(
         val id: String,
         val hex: String,
+        val ssid: String = "",
         val rev: Long = 0,
         val own: Boolean = false,
         val signal: Int = 0,
@@ -727,10 +728,15 @@ class WifiChatService : Service() {
             val rows = buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val id = o.optString("id").ifBlank { o.optString("bssid") }
+                    // The engine mirrors our own carrier slots as self:*; the
+                    // board snapshot already has one row per member.
+                    if (id.startsWith("self:")) continue
                     add(
                         BoardRow(
-                            id = o.optString("id").ifBlank { o.optString("bssid") },
+                            id = id,
                             hex = o.optString("hex"),
+                            ssid = o.optString("ssid"),
                             rev = o.optLong("rev"),
                             own = o.optBoolean("own"),
                             signal = o.optInt("signal"),

@@ -176,6 +176,8 @@ Run `./bin/wifichat bench` to measure end-to-end effective rates (including `Cha
 
 The official server is a dumb board relay: it does not decrypt chat and does not hold the room passphrase. It announces the frame length at handshake time. Writers occupy a per-room member cap; the board-display page joins as a **viewer** and does **not** take a slot. Web chat and the Android/CLI clients join as **writers** and use the **same** Go engine, crypto, and framing (the browser loads it as WebAssembly).
 
+The web UI is encrypted by default: on first load it generates a 128-bit random room key, stores it per room in the browser, and places it in the URL fragment (`#key=...`) so the server never receives it. Click **Copy invite** to share that link; Android/CLI peers must use the same key (Settings → Room key / `-k`). The web WASM engine sets `RequirePassphrase`, so an empty passphrase is rejected rather than silently falling back to the fixed public "open nearby" key. The server only ever relays ciphertext.
+
 ```bash
 # Build the server (also compiles the web WASM engine)
 make boardsrv
@@ -187,7 +189,7 @@ make boardsrv
 
 Then:
 
-* Open `http://<host>:7480/` (or `http://<host>:7480/r/lobby`) in a browser. One tab is **chat** (same algorithm as the app); the other is a **live board** grid that refreshes as writers publish.
+* Open `http://<host>:7480/` (or `http://<host>:7480/r/lobby`) in a browser. Chat and the live board grid are shown side by side. A random room key is generated automatically and appears in the URL fragment; click **Copy invite** to let others join the same encrypted room.
 * CLI: `./bin/wifichat -d tcp --server 127.0.0.1:7480 --room lobby -k "my-room-secret"`
 * Android: Settings → **Communication** → **TCP server**, enter `host:port` and the server room name, then restart the link. The app also has a **Boards** tab that lists every current board and refreshes about once a second.
 

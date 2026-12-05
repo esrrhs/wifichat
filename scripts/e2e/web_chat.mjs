@@ -66,10 +66,11 @@ page.on("console", (msg) => console.log("[browser]", msg.type(), msg.text()));
 page.on("pageerror", (err) => console.log("[pageerror]", err.message));
 
 try {
-  const url = `${baseURL.replace(/\/$/, "")}/r/${encodeURIComponent(room)}?nick=${encodeURIComponent(nick)}&key=${encodeURIComponent(key)}`;
+  const url = `${baseURL.replace(/\/$/, "")}/r/${encodeURIComponent(room)}?nick=${encodeURIComponent(nick)}#key=${encodeURIComponent(key)}`;
   console.log(`>> opening ${url} with ${chromePath || "playwright chrome"}`);
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  // The web UI auto-joins on load; nick/key come from the query string above.
+  // The web UI auto-joins on load; nick comes from the query, key from the
+  // fragment (never sent to the server).
 
   try {
     await page.waitForSelector("#panel-chat:not(.hidden)", { timeout: timeoutMs });

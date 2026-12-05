@@ -87,8 +87,11 @@ type Options struct {
 	Driver     wifi.Driver
 	Nick       string
 	Passphrase string
-	Encoding   ssid.Mode
-	Prefix     string
+	// RequirePassphrase rejects empty passphrases, preventing the fixed
+	// public "open nearby" key from being used by this client.
+	RequirePassphrase bool
+	Encoding          ssid.Mode
+	Prefix            string
 	// FrameLen is the carrier frame length in bytes/chars (0 = 32, an 802.11 SSID).
 	// Set it to 255 on carriers that can relay a longer payload (Wi-Fi Aware).
 	// Every participant must use the same value.
@@ -222,6 +225,9 @@ func New(opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.RequirePassphrase && opts.Passphrase == "" {
+		return nil, errors.New("engine: a non-empty room passphrase is required")
+	}
 	ck := crypto.DeriveChannelKeys(opts.Passphrase)
 
 	if opts.Dwell <= 0 {
@@ -334,6 +340,10 @@ func (e *Engine) IsOpenChannel() bool {
 }
 
 func (e *Engine) SetPassphrase(pass string) {
+	if e.opts.RequirePassphrase && pass == "" {
+		e.emitEvent("refusing empty passphrase: encrypted channel required")
+		return
+	}
 	ck := crypto.DeriveChannelKeys(pass)
 	e.ckMu.Lock()
 	e.ck = ck
@@ -788,7 +798,6 @@ func (e *Engine) CurrentSSIDs() []string {
 	defer e.mu.Unlock()
 	return append([]string(nil), e.lastSSIDs...)
 }
-
 
 // BoardView is one currently visible carrier board for the UI.
 type BoardView struct {

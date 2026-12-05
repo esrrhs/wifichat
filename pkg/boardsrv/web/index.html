@@ -22,12 +22,13 @@
       <button id="btn-chat" type="button">Join chat</button>
       <button id="btn-view" type="button" class="secondary">View boards only</button>
     </div>
-    <p class="hint">Leave nick empty for a random one; leave passphrase empty for an open room. Chatters count toward the room cap. Board view is read-only and does not take a slot.</p>
+    <p class="hint">A 128-bit room key is generated automatically and kept in the URL fragment; it is never sent to the server. Clearing it generates a fresh key. Use Copy invite to share the encrypted room. Board view is read-only and does not take a slot.</p>
     <p class="status" id="status"></p>
   </section>
   <nav class="bar hidden" id="bar">
     <span class="meta" id="conn"></span>
     <span class="meta" id="meta"></span>
+    <button id="btn-invite" type="button" class="secondary small">Copy invite</button>
     <button id="btn-leave" type="button" class="secondary small">Leave</button>
   </nav>
   <main class="workspace hidden" id="workspace">

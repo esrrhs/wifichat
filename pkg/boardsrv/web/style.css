@@ -6,6 +6,7 @@ header{display:flex;align-items:flex-start;justify-content:space-between;gap:1re
 h1{margin:0 0 .2rem;font-size:1.5rem}
 button.small{padding:.35rem .7rem;font-size:.85rem}
 .sub,.hint,.status,.meta{color:var(--muted);font-size:.9rem}
+.meta.warn{color:var(--warn);font-weight:600}
 .join label{display:block;margin:.5rem 0}
 input{width:100%;padding:.5rem .65rem;border:1px solid #314055;border-radius:8px;background:#0c1016;color:var(--ink)}
 .row{display:flex;gap:.5rem;margin:.8rem 0}

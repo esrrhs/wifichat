@@ -5,8 +5,10 @@
   const statusEl = $("status"), logEl = $("log"), boardsEl = $("boards"), metaEl = $("meta"), connEl = $("conn");
   const joinPanel = $("join-panel"), barEl = $("bar"), workspaceEl = $("workspace"), composerEl = $("composer");
   const params = new URLSearchParams(location.search);
+  const fragParams = new URLSearchParams(location.hash.replace(/^#/, ""));
   const pathRoom = (location.pathname.match(/^\/r\/([^/]+)/) || [])[1];
   const roomPattern = /^[A-Za-z0-9._:-]+$/;
+  const KEY_STORE = "wifichat-room-keys-v1";
 
   let mode = null; // "chat" | "view"
   let ws = null;
@@ -15,6 +17,7 @@
   let boards = new Map();
   let frameLen = 0, members = 0, maxMembers = 0, selfId = "";
   let current = { room: "lobby", nick: "", key: "", id: "" };
+  let connTimer = null;
 
   function randomID(prefix) {
     const a = new Uint8Array(6);
@@ -22,6 +25,35 @@
     return prefix + "-" + [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
   }
   function randomNick(id) { return "guest-" + id.slice(-6); }
+  function randomKey() {
+    const a = new Uint8Array(16); // 128-bit room key
+    crypto.getRandomValues(a);
+    return [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  function keyFromURL() {
+    return fragParams.get("key") || params.get("key") || "";
+  }
+  function loadStoredKey(room) {
+    try { return JSON.parse(localStorage.getItem(KEY_STORE) || "{}")[room] || ""; } catch { return ""; }
+  }
+  function storeKey(room, key) {
+    try {
+      const all = JSON.parse(localStorage.getItem(KEY_STORE) || "{}");
+      all[room] = key;
+      localStorage.setItem(KEY_STORE, JSON.stringify(all));
+    } catch {}
+  }
+  function inviteURL(key) {
+    const u = new URL(location.href);
+    u.searchParams.delete("key");
+    u.hash = "key=" + encodeURIComponent(key);
+    return u.toString();
+  }
+  function flashConn(msg) {
+    clearTimeout(connTimer);
+    connEl.textContent = msg;
+    connTimer = setTimeout(updateConn, 2200);
+  }
 
   function setStatus(msg) { statusEl.textContent = msg || ""; }
   function showMain(viewMode) {
@@ -38,10 +70,16 @@
     joinPanel.classList.remove("hidden");
   }
   function updateConn() {
-    if (!mode) { connEl.textContent = ""; return; }
+    if (!mode) { connEl.textContent = ""; connEl.classList.remove("warn"); return; }
+    if (mode === "view") {
+      connEl.classList.remove("warn");
+      connEl.textContent = "Viewing boards in " + current.room + " · read-only (frames stay encrypted)";
+      return;
+    }
     const who = current.nick || "anon";
-    const privacy = current.key ? "private room" : "open room";
-    connEl.textContent = (mode === "chat" ? "Chatting" : "Viewing") + " as " + who + " in " + current.room + " · " + privacy;
+    const keyTag = current.key ? "encrypted · key " + current.key.slice(0, 6) : "INSECURE open room";
+    connEl.classList.toggle("warn", !current.key);
+    connEl.textContent = "Chatting as " + who + " in " + current.room + " · " + keyTag;
   }
   function wsURL() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -229,12 +267,25 @@
   }
 
   $("btn-settings").addEventListener("click", () => openSettings());
+  $("btn-invite").addEventListener("click", async () => {
+    const link = location.href;
+    try {
+      await navigator.clipboard.writeText(link);
+      flashConn("Invite link copied — share it to join this encrypted room");
+    } catch {
+      flashConn("Invite link: " + link);
+    }
+  });
   $("btn-chat").addEventListener("click", () => {
     const room = (roomInput.value || "lobby").trim();
     if (!roomPattern.test(room)) { setStatus("Invalid room name"); return; }
     const id = randomID("web");
     const nick = (nickInput.value.trim() || randomNick(id));
-    connectChat({ room, nick, key: keyInput.value, id });
+    let key = keyInput.value;
+    if (!key) { key = randomKey(); keyInput.value = key; }
+    storeKey(room, key);
+    history.replaceState(null, "", inviteURL(key));
+    connectChat({ room, nick, key, id });
   });
   $("btn-view").addEventListener("click", () => {
     const room = (roomInput.value || "lobby").trim();
@@ -268,13 +319,15 @@
     setStatus("Disconnected. Adjust settings or just close the tab.");
   });
 
-  // Zero-click entry: join a room as soon as the page loads.
+  // Zero-click, encrypted-by-default entry: join a room as soon as the page loads.
   (function autoJoin() {
     let room = pathRoom || params.get("room") || "lobby";
     if (!roomPattern.test(room)) room = "lobby";
     const id = randomID("web");
     const nick = (params.get("nick") || randomNick(id)).trim() || randomNick(id);
-    const key = params.get("key") || "";
+    let key = keyFromURL() || loadStoredKey(room) || randomKey();
+    storeKey(room, key);
+    history.replaceState(null, "", inviteURL(key));
     roomInput.value = room;
     nickInput.value = nick;
     keyInput.value = key;
