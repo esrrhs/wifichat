@@ -6,7 +6,6 @@
     <string name="notification_text">正在通过 Wi-Fi SSID 收发消息</string>
 
     <!-- Tabs & TopBar -->
-    <string name="tab_public">公共</string>
     <string name="tab_room">房间</string>
     <string name="tab_dm">私聊</string>
     <string name="tab_boards">Board</string>
@@ -31,7 +30,13 @@
     <string name="backend_rx_only"> · 仅接收</string>
 
     <!-- Room & DM bars -->
-    <string name="room_key_placeholder">输入房间口令</string>
+    <string name="encrypted_key_label">已加密 · 密钥 %1$s</string>
+    <string name="encryption_pending">正在等待加密房间密钥…</string>
+    <string name="btn_copy_invite">复制邀请</string>
+    <string name="btn_new_key">换新密钥</string>
+    <string name="toast_invite_copied">已复制加密房间密钥 —— 分享给对方即可加入</string>
+    <string name="invite_hint">只有持有这串 128 位密钥的人才能读懂本房间。把对方的密钥粘贴到上方即可加入其房间。</string>
+    <string name="room_key_placeholder">粘贴邀请密钥以加入其他加密房间</string>
     <string name="room_join">加入</string>
     <string name="dm_header_peer">端到端私聊 · %1$s (%2$s)</string>
     <string name="dm_switch">切换</string>
@@ -45,19 +50,18 @@
     <string name="btn_set_nick">设昵称</string>
     <string name="btn_activate_tx">激活发送</string>
     <string name="empty_tap_wifi">点击右上角 Wi-Fi 图标开启空中链路</string>
-    <string name="empty_enter_room">请在上方输入房间口令后加入</string>
-    <string name="empty_select_dm">在公共/房间聊天或节点列表中点击任意用户发起端到端私聊</string>
+    <string name="empty_enter_room">加密房间已就绪 —— 分享上方邀请密钥即可聊天</string>
+    <string name="empty_select_dm">在房间聊天或节点列表中点击任意用户发起端到端私聊</string>
     <string name="empty_listening">正在监听附近 Wi-Fi SSID 广播…</string>
     <string name="empty_dm_tip">点击任意发送者昵称即可发起端到端加密私聊。</string>
 
     <!-- Composer -->
     <string name="composer_sending">正在通过 SSID 发送…</string>
     <string name="composer_offline">点击上方 Wi-Fi 图标开启链路</string>
-    <string name="composer_need_room_key">请先在上方输入房间口令</string>
+    <string name="composer_need_room_key">正在等待加密房间密钥…</string>
     <string name="composer_need_dm_peer">请先选择一位附近用户发起私聊</string>
     <string name="composer_dm_to">发送端到端私聊给 %1$s…</string>
     <string name="composer_room_msg">发送加密房间消息…</string>
-    <string name="composer_public_msg">发送公共聊天消息…</string>
     <string name="cd_retry_file">重发上次文件</string>
     <string name="cd_send_file">发送文件</string>
     <string name="cd_send">发送</string>
@@ -72,12 +76,12 @@
     <string name="help_title">WiFiChat 使用说明</string>
     <string name="help_s1_title">1. 无网空中聊天</string>
     <string name="help_s1_body">WiFiChat 通过 32 字节 Wi-Fi 热点名称（SSID）传输加密文本与文件，无需互联网、SIM 卡或路由器。</string>
-    <string name="help_s2_title">2. 公共、房间与私聊</string>
-    <string name="help_s2_body">• 公共：面向附近所有 WiFiChat 用户的开放广播频道。\n• 房间：输入共享口令，进入基于 Argon2id 密钥隔离的私密房间。\n• 私聊：在公共/房间聊天或节点列表中点击任意用户昵称，即可开启 X25519 端到端加密私聊。</string>
+    <string name="help_s2_title">2. 加密房间与私聊</string>
+    <string name="help_s2_body">• 房间：所有消息都用随机生成的 128 位房间密钥（Argon2id）加密，密钥只保存在本机，除非你主动分享邀请；没有不加密的公共广播频道。\n• 邀请：点「复制邀请」分享密钥，或把对方的密钥粘贴到上方加入其房间；点「换新密钥」可随时轮换。\n• 私聊：在房间聊天或节点列表中点击任意昵称，即可开启 X25519 端到端加密私聊。</string>
     <string name="help_s3_title">3. 昵称与发送权限（SoftAP TX）</string>
     <string name="help_s3_body">被动接收（RX-only）开箱即用。如需发送消息：\n1) 在设置中填写昵称（留空将使用匿名 anon-xxxx 代号）。\n2) 在手机上开启「开发者模式 → 无线调试」，然后点击「激活 SoftAP 发送」完成一次配对。</string>
     <string name="help_s4_title">4. 临时身份隐私</string>
-    <string name="help_s4_body">聊天加密密钥仅保存在内存中。随时点击顶部刷新按钮即可轮换 X25519 身份、PeerID 与热点 MAC。无线调试传输身份仅保存在本机当前安装私有目录。</string>
+    <string name="help_s4_body">128 位房间密钥仅保存在本机私有目录，绝不会发送给 board 服务器；空中传输的只有密文。随时点击顶部刷新按钮即可轮换 X25519 身份、PeerID 与热点 MAC。无线调试传输身份同样只保存在本机。</string>
     <string name="btn_activate_softap">激活 SoftAP 发送（无线调试）</string>
     <string name="btn_got_it">知道了</string>
 
@@ -89,7 +93,7 @@
     <string name="lang_en">English</string>
     <string name="settings_nick_label">昵称（可选）</string>
     <string name="settings_nick_hint">留空则使用 anon-xxxx</string>
-    <string name="settings_room_key_label">房间口令</string>
+    <string name="settings_room_key_label">房间密钥（已加密，不可留空）</string>
     <string name="settings_prefix_label">SSID 伪装前缀</string>
     <string name="settings_prefix_hint">例如 CMCC-</string>
     <string name="settings_stealth">静默待机（Stealth）</string>

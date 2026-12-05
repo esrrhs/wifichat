@@ -176,7 +176,13 @@ Run `./bin/wifichat bench` to measure end-to-end effective rates (including `Cha
 
 The official server is a dumb board relay: it does not decrypt chat and does not hold the room passphrase. It announces the frame length at handshake time. Writers occupy a per-room member cap; the board-display page joins as a **viewer** and does **not** take a slot. Web chat and the Android/CLI clients join as **writers** and use the **same** Go engine, crypto, and framing (the browser loads it as WebAssembly).
 
-The web UI is encrypted by default: on first load it generates a 128-bit random room key, stores it per room in the browser, and places it in the URL fragment (`#key=...`) so the server never receives it. Click **Copy invite** to share that link; Android/CLI peers must use the same key (Settings → Room key / `-k`). The web WASM engine sets `RequirePassphrase`, so an empty passphrase is rejected rather than silently falling back to the fixed public "open nearby" key. The server only ever relays ciphertext.
+Both the web UI and the Android app are **encrypted by default**, with no unencrypted public channel:
+
+* **Web:** on first load it generates a 128-bit random room key, stores it per room in the browser, and places it in the URL fragment (`#key=...`) so the server never receives it. Click **Copy invite** to share that link.
+* **Android:** the Go mobile bridge (`mobile.Session`) sets `RequirePassphrase` and generates a 128-bit random room key via `crypto/rand` when none is saved; the key is persisted in the app's private DataStore. The **Room** tab shows the key fingerprint, **Copy invite** shares the key, **New key** rotates it, and pasting another key joins that room. There is no Public tab and `SetKey("")` cannot switch back to the fixed public "open nearby" key.
+* **CLI:** supply `-k <passphrase>`; an empty key still selects the legacy open channel for lab/benchmark use only.
+
+Peers must use the **same key** (web invite link / Android Room key / CLI `-k`). The server only ever relays ciphertext; it never holds the room key.
 
 ```bash
 # Build the server (also compiles the web WASM engine)
@@ -240,6 +246,8 @@ The emulator script uses KVM when `KVM_CREATE_VCPU` actually works (the default 
 ### Android App
 
 A Jetpack Compose client lives in [`android/`](android/). It embeds the same Go engine via `gomobile` and an **in-app ADB wireless-debugging runtime** for SoftAP SSID TX (no separate Shizuku install). WifiManager is used for RX-only when not activated.
+
+All chats in the app are encrypted: the **Room** tab uses a mandatory 128-bit random room key (Argon2id → ChaCha20-Poly1305), and **DM** uses X25519 E2EE. On first launch the app generates the room key and shows its short fingerprint; use **Copy invite** to let someone else join (they paste the key into the Room bar or Settings → Room key), or **New key** to rotate it. Direct messages are independently end-to-end encrypted even when both peers are in the same room. The board server, if used, sees only ciphertext.
 
 ```bash
 # Needs Android SDK/NDK, JDK 17, and: go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init

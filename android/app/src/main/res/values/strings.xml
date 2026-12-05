@@ -6,7 +6,6 @@
     <string name="notification_text">Scanning / broadcasting via Wi-Fi SSIDs</string>
 
     <!-- Tabs & TopBar -->
-    <string name="tab_public">Public</string>
     <string name="tab_room">Room</string>
     <string name="tab_dm">DM</string>
     <string name="tab_boards">Boards</string>
@@ -31,7 +30,13 @@
     <string name="backend_rx_only"> · RX-only</string>
 
     <!-- Room & DM bars -->
-    <string name="room_key_placeholder">Enter room passphrase</string>
+    <string name="encrypted_key_label">Encrypted · key %1$s</string>
+    <string name="encryption_pending">Waiting for encrypted room key…</string>
+    <string name="btn_copy_invite">Copy invite</string>
+    <string name="btn_new_key">New key</string>
+    <string name="toast_invite_copied">Encrypted room key copied — share it to invite others</string>
+    <string name="invite_hint">Only people with this 128-bit key can read the room. Paste a friend\'s key above to join theirs.</string>
+    <string name="room_key_placeholder">Paste an invite key to join another encrypted room</string>
     <string name="room_join">Join</string>
     <string name="dm_header_peer">E2EE DM · %1$s (%2$s)</string>
     <string name="dm_switch">Switch</string>
@@ -45,19 +50,18 @@
     <string name="btn_set_nick">Set Nick</string>
     <string name="btn_activate_tx">Activate TX</string>
     <string name="empty_tap_wifi">Tap the Wi-Fi button to go on air</string>
-    <string name="empty_enter_room">Enter a room passphrase above to join</string>
-    <string name="empty_select_dm">Tap any user in Public / Room chat or Peers to start an E2EE DM</string>
+    <string name="empty_enter_room">Encrypted room is ready — share the invite key above</string>
+    <string name="empty_select_dm">Tap any user in Room chat or Peers to start an E2EE DM</string>
     <string name="empty_listening">Listening to nearby Wi-Fi SSIDs…</string>
     <string name="empty_dm_tip">Tap any sender\'s nickname to start a private E2EE DM.</string>
 
     <!-- Composer -->
     <string name="composer_sending">Transmitting over SSIDs…</string>
     <string name="composer_offline">Tap Wi-Fi icon above to go on air</string>
-    <string name="composer_need_room_key">Enter a room passphrase above first</string>
+    <string name="composer_need_room_key">Waiting for the encrypted room key…</string>
     <string name="composer_need_dm_peer">Select a nearby user to start E2EE DM</string>
     <string name="composer_dm_to">E2EE message to %1$s…</string>
     <string name="composer_room_msg">Encrypted room message…</string>
-    <string name="composer_public_msg">Message Public chat…</string>
     <string name="cd_retry_file">Retry last file</string>
     <string name="cd_send_file">Send file</string>
     <string name="cd_send">Send</string>
@@ -72,12 +76,12 @@
     <string name="help_title">How to use WiFiChat</string>
     <string name="help_s1_title">1. Zero-Internet Air Chat</string>
     <string name="help_s1_body">WiFiChat transmits encrypted text and files using 32-byte Wi-Fi hotspot names (SSIDs). No internet, SIM card, or router connection is required.</string>
-    <string name="help_s2_title">2. Public, Room &amp; DM Tabs</string>
-    <string name="help_s2_body">• Public: Open broadcast channel visible to all nearby WiFiChat users.\n• Room: Enter a shared passphrase to chat in an Argon2id-isolated private room.\n• DM: Tap any user\'s nickname in Public/Room chat (or in Peers) for X25519 end-to-end encrypted direct chat.</string>
+    <string name="help_s2_title">2. Encrypted Room &amp; DM Tabs</string>
+    <string name="help_s2_body">• Room: Every message is encrypted with a random 128-bit room key (Argon2id). The key stays on your device unless you share the invite — there is no unencrypted public broadcast.\n• Invite: Tap Copy invite to share the key, or paste someone else\'s key above to join their room. Tap New key to rotate it anytime.\n• DM: Tap any nickname in Room chat (or in Peers) for X25519 end-to-end encrypted direct chat.</string>
     <string name="help_s3_title">3. Nickname &amp; Sending (SoftAP TX)</string>
     <string name="help_s3_body">Passive listening (RX-only) works out of the box. To send messages:\n1) Set your nickname in Settings (otherwise an anonymous anon-xxxx alias is used).\n2) Enable Developer options → Wireless debugging on your phone, then tap Activate SoftAP TX and pair once.</string>
     <string name="help_s4_title">4. Ephemeral Privacy</string>
-    <string name="help_s4_body">Chat encryption keys exist in RAM only. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC. The wireless-debugging transport identity is stored privately on this installation.</string>
+    <string name="help_s4_body">Your 128-bit room key is stored privately on this installation and never sent to the board server; only ciphertext goes over the air. Tap the refresh icon in the header anytime to rotate your X25519 identity, PeerID, and hotspot MAC. The wireless-debugging transport identity is stored privately too.</string>
     <string name="btn_activate_softap">Activate SoftAP TX (wireless debugging)</string>
     <string name="btn_got_it">Got it</string>
 
@@ -89,7 +93,7 @@
     <string name="lang_en">English</string>
     <string name="settings_nick_label">Nickname (optional)</string>
     <string name="settings_nick_hint">Leave blank for anon-xxxx</string>
-    <string name="settings_room_key_label">Room passphrase</string>
+    <string name="settings_room_key_label">Room key (encrypted, never blank)</string>
     <string name="settings_prefix_label">SSID camouflage prefix</string>
     <string name="settings_prefix_hint">e.g. CMCC-</string>
     <string name="settings_stealth">Stealth idle</string>

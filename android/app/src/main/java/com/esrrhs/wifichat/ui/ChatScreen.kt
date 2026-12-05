@@ -85,8 +85,13 @@ import com.esrrhs.wifichat.R
 import com.esrrhs.wifichat.data.ChatPrefs
 import com.esrrhs.wifichat.service.WifiChatService
 import com.esrrhs.wifichat.wifi.PrivilegeShell
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -116,6 +121,7 @@ fun ChatScreen(
     var showHelp by remember { mutableStateOf(false) }
     var showAdbActivate by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val appContext = LocalContext.current
     val privilegeReady = privilege != PrivilegeShell.Backend.NONE
 
     LaunchedEffect(Unit) {
@@ -127,11 +133,6 @@ fun ChatScreen(
 
     val visibleMessages = remember(messages, activeTab, dmPeerId) {
         when (activeTab) {
-            ChatTab.PUBLIC -> messages.filter {
-                it.kind == WifiChatService.ChatLine.Kind.SYSTEM ||
-                    it.kind == WifiChatService.ChatLine.Kind.PROGRESS ||
-                    (!it.direct && it.isOpenChannel)
-            }
             ChatTab.ROOM -> messages.filter {
                 it.kind == WifiChatService.ChatLine.Kind.SYSTEM ||
                     it.kind == WifiChatService.ChatLine.Kind.PROGRESS ||
@@ -226,11 +227,6 @@ fun ChatScreen(
                 contentColor = MaterialTheme.colorScheme.primary,
             ) {
                 Tab(
-                    selected = activeTab == ChatTab.PUBLIC,
-                    onClick = { vm.selectTab(ChatTab.PUBLIC) },
-                    text = { Text(stringResource(R.string.tab_public)) },
-                )
-                Tab(
                     selected = activeTab == ChatTab.ROOM,
                     onClick = { vm.selectTab(ChatTab.ROOM) },
                     text = { Text(stringResource(R.string.tab_room)) },
@@ -259,8 +255,22 @@ fun ChatScreen(
 
             if (activeTab == ChatTab.ROOM) {
                 RoomKeyBar(
-                    currentKey = prefs.key,
+                    currentKey = link.roomKey,
+                    keyTag = link.keyTag,
+                    encrypted = link.encrypted,
                     onJoinRoom = { vm.joinRoom(it) },
+                    onRotateKey = { vm.rotateKey() },
+                    onCopyInvite = {
+                        if (link.roomKey.isNotBlank()) {
+                            val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("WiFiChat room key", link.roomKey))
+                            Toast.makeText(
+                                appContext,
+                                appContext.getString(R.string.toast_invite_copied),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                 )
             } else if (activeTab == ChatTab.DM) {
                 DmHeaderBar(
@@ -292,7 +302,7 @@ fun ChatScreen(
                         EmptyHint(
                             tab = activeTab,
                             running = link.running,
-                            roomKeySet = prefs.key.isNotBlank(),
+                            roomKeySet = link.encrypted,
                             dmPeerSelected = dmPeerId != null,
                         )
                     }
@@ -318,7 +328,7 @@ fun ChatScreen(
             }
 
             val canSendHere = link.running && !link.sending &&
-                (activeTab != ChatTab.ROOM || prefs.key.isNotBlank()) &&
+                (activeTab != ChatTab.ROOM || link.encrypted) &&
                 (activeTab != ChatTab.DM || dmPeerId != null)
 
             TransferStatusBar(link = link)
@@ -331,11 +341,10 @@ fun ChatScreen(
                 placeholderText = when {
                     link.sending -> stringResource(R.string.composer_sending)
                     !link.running -> stringResource(R.string.composer_offline)
-                    activeTab == ChatTab.ROOM && prefs.key.isBlank() -> stringResource(R.string.composer_need_room_key)
+                    activeTab == ChatTab.ROOM && !link.encrypted -> stringResource(R.string.composer_need_room_key)
                     activeTab == ChatTab.DM && dmPeerId == null -> stringResource(R.string.composer_need_dm_peer)
                     activeTab == ChatTab.DM -> stringResource(R.string.composer_dm_to, dmPeerNick.orEmpty())
-                    activeTab == ChatTab.ROOM -> stringResource(R.string.composer_room_msg)
-                    else -> stringResource(R.string.composer_public_msg)
+                    else -> stringResource(R.string.composer_room_msg)
                 },
                 onDraft = vm::setDraft,
                 onSend = vm::sendDraft,
@@ -532,39 +541,75 @@ private fun TopBar(
 @Composable
 private fun RoomKeyBar(
     currentKey: String,
+    keyTag: String,
+    encrypted: Boolean,
     onJoinRoom: (String) -> Unit,
+    onRotateKey: () -> Unit,
+    onCopyInvite: () -> Unit,
 ) {
-    var inputKey by remember(currentKey) { mutableStateOf(currentKey) }
+    var inputKey by remember { mutableStateOf("") }
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                Icons.Default.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(18.dp),
-            )
-            OutlinedTextField(
-                value = inputKey,
-                onValueChange = { inputKey = it },
-                placeholder = { Text(stringResource(R.string.room_key_placeholder)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            FilledTonalButton(
-                onClick = { onJoinRoom(inputKey.trim()) },
-                enabled = inputKey.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.room_join))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (encrypted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (encrypted) {
+                        stringResource(R.string.encrypted_key_label, keyTag)
+                    } else {
+                        stringResource(R.string.encryption_pending)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (encrypted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCopyInvite, enabled = currentKey.isNotBlank()) {
+                    Text(stringResource(R.string.btn_copy_invite))
+                }
+                TextButton(onClick = onRotateKey) {
+                    Text(stringResource(R.string.btn_new_key))
+                }
             }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = inputKey,
+                    onValueChange = { inputKey = it },
+                    placeholder = { Text(stringResource(R.string.room_key_placeholder)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                FilledTonalButton(
+                    onClick = {
+                        onJoinRoom(inputKey.trim())
+                        inputKey = ""
+                    },
+                    enabled = inputKey.isNotBlank(),
+                ) {
+                    Text(stringResource(R.string.room_join))
+                }
+            }
+            Text(
+                text = stringResource(R.string.invite_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

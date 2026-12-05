@@ -21,7 +21,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
-enum class ChatTab { PUBLIC, ROOM, DM, BOARDS }
+// Every tab is encrypted: ROOM uses a mandatory 128-bit room key, DM uses
+// X25519 E2EE. The unencrypted public open channel was removed.
+enum class ChatTab { ROOM, DM, BOARDS }
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = UserPrefs(app)
@@ -47,7 +49,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _draft = MutableStateFlow("")
     val draft: StateFlow<String> = _draft.asStateFlow()
 
-    private val _activeTab = MutableStateFlow(ChatTab.PUBLIC)
+    private val _activeTab = MutableStateFlow(ChatTab.ROOM)
     val activeTab: StateFlow<ChatTab> = _activeTab.asStateFlow()
 
     private val _dmPeerId = MutableStateFlow<String?>(null)
@@ -142,7 +144,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             identityPeerId = "d4e1a902",
             canTransmit = true,
             rxOnly = false,
-            openChannel = true,
+            openChannel = false,
+            encrypted = true,
+            roomKey = "demo0a1b2c3d4e5f60718293a4b5c6d7e",
+            keyTag = "demo0a",
             peerCount = 3,
             txFrames = 14,
             rxFrames = 38,
@@ -161,7 +166,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 peerId = "8f2a1104",
                 text = "Anyone nearby? No signal in the subway.",
                 micro = false,
-                isOpenChannel = true,
+                isOpenChannel = false,
                 timeMs = now - 120_000,
             ),
             WifiChatService.ChatLine(
@@ -171,7 +176,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 peerId = "3c197b22",
                 text = "Copy! At exit B2",
                 micro = true,
-                isOpenChannel = true,
+                isOpenChannel = false,
                 timeMs = now - 90_000,
             ),
             WifiChatService.ChatLine(
@@ -181,7 +186,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 peerId = "d4e1a902",
                 text = "On my way, 2 mins out!",
                 micro = false,
-                isOpenChannel = true,
+                isOpenChannel = false,
                 isMine = true,
                 timeMs = now - 60_000,
             ),
@@ -192,23 +197,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 peerId = "7a0455e1",
                 text = "Tap my name if you need the map file over E2EE DM.",
                 micro = false,
-                isOpenChannel = true,
+                isOpenChannel = false,
                 timeMs = now - 25_000,
             ),
         )
     }
 
     fun selectTab(tab: ChatTab) {
+        // The room key is always active; switching tabs must never clear it.
         _activeTab.value = tab
-        val svc = WifiChatService.instance ?: return
-        when (tab) {
-            ChatTab.PUBLIC -> svc.setRoomKey("")
-            ChatTab.ROOM -> {
-                val k = chatPrefs.value.key
-                if (k.isNotBlank()) svc.setRoomKey(k)
-            }
-            ChatTab.DM, ChatTab.BOARDS -> Unit
-        }
     }
 
     fun openDm(peerId: String, nick: String) {
@@ -225,11 +222,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startLink() {
         val p = chatPrefs.value
         val nick = MockAir.nick?.takeIf { it.isNotBlank() } ?: p.nick
-        val initialKey = when {
-            MockAir.key != null && _activeTab.value != ChatTab.PUBLIC -> MockAir.key.orEmpty()
-            _activeTab.value == ChatTab.ROOM -> p.key
-            else -> ""
-        }
+        // If no key is saved yet, the Go session generates a random 128-bit
+        // key and reports it back; it never falls back to an open channel.
+        val initialKey = MockAir.key?.takeIf { it.isNotBlank() } ?: p.key
         val accepted = WifiChatService.start(
             getApplication(),
             nick = nick,
@@ -295,14 +290,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applyKey(key: String) {
+        // Blank input must never disable encryption; leave the current key.
+        if (key.isBlank()) return
         savePrefs { it.copy(key = key) }
-        if (_activeTab.value == ChatTab.ROOM || key.isNotBlank()) {
-            WifiChatService.instance?.setRoomKey(key)
-        }
+        WifiChatService.instance?.setRoomKey(key)
     }
 
     fun joinRoom(key: String) {
         applyKey(key)
+    }
+
+    fun rotateKey() {
+        val next = WifiChatService.instance?.rotateRoomKey() ?: return
+        savePrefs { it.copy(key = next) }
     }
 
     fun applyStealth(on: Boolean) {

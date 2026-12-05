@@ -109,11 +109,11 @@ def main():
     wait_for_text("Anyone nearby?", timeout_s=30)
     time.sleep(2.0)
 
-    # 1. Home Public chatroom screen
+    # 1. Home encrypted Room screen (there is no unencrypted Public tab)
     screencap("phone-1-home.png")
 
-    # 2. Room tab
-    tap_and_wait(lambda n: n.attrib.get("text") == "Room", "Room tab", "Enter room passphrase")
+    # 2. Room tab — the encryption badge / invite hint is visible on load
+    tap_and_wait(lambda n: n.attrib.get("text") == "Room", "Room tab", "Encrypted · key")
     screencap("phone-2-room.png")
 
     # 3. Help sheet

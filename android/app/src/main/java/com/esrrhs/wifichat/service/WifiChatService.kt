@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import com.esrrhs.wifichat.MainActivity
 import com.esrrhs.wifichat.R
 import com.esrrhs.wifichat.data.ChatHistoryStore
+import com.esrrhs.wifichat.data.UserPrefs
 import com.esrrhs.wifichat.ui.TransferFormat
 import com.esrrhs.wifichat.data.HistoryEntry
 import com.esrrhs.wifichat.wifi.AndroidWifiHost
@@ -60,7 +61,7 @@ class WifiChatService : Service() {
         val text: String = "",
         val direct: Boolean = false,
         val micro: Boolean = false,
-        val isOpenChannel: Boolean = true,
+        val isOpenChannel: Boolean = false,
         val isMine: Boolean = false,
         val targetPeer: String = "",
         val path: String = "",
@@ -101,7 +102,11 @@ class WifiChatService : Service() {
         val canTransmit: Boolean = false,
         val rxOnly: Boolean = false,
         val stealth: Boolean = false,
-        val openChannel: Boolean = true,
+        // Chat is always encrypted: there is no unencrypted public channel.
+        val openChannel: Boolean = false,
+        val encrypted: Boolean = false,
+        val roomKey: String = "",
+        val keyTag: String = "",
         val peerCount: Int = 0,
         val txFrames: Long = 0,
         val rxFrames: Long = 0,
@@ -363,7 +368,7 @@ class WifiChatService : Service() {
                     }
                 }
             }
-            val (host, _, rxOnly, _, idJson) = withContext(Dispatchers.Default) {
+            val (host, _, rxOnly, session, idJson) = withContext(Dispatchers.Default) {
                 val h: LinkHost = when {
                     mock && !MockAir.dir.isNullOrBlank() -> {
                         val id = MockAir.peerId?.takeIf { it.isNotBlank() }
@@ -469,6 +474,19 @@ class WifiChatService : Service() {
                 StartResult(h, b, rx, s, id)
             }
 
+            // The Go session always runs with a non-empty 128-bit room key. If
+            // the platform had none saved, the session generated one; persist
+            // it so restarts stay in the same encrypted room.
+            val activeKey = runCatching { session.roomKey() }.getOrDefault(key)
+            if (key.isBlank() && activeKey.isNotBlank()) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        UserPrefs(this@WifiChatService).update { p ->
+                            if (p.key.isBlank()) p.copy(key = activeKey) else p
+                        }
+                    }
+                }
+            }
             _state.value = _state.value.copy(
                 running = true,
                 identityNick = idJson.optString("nick"),
@@ -476,7 +494,10 @@ class WifiChatService : Service() {
                 canTransmit = withContext(Dispatchers.IO) { host.canTransmit() } && !rxOnly,
                 rxOnly = rxOnly,
                 stealth = stealth,
-                openChannel = key.isBlank(),
+                openChannel = false,
+                encrypted = activeKey.isNotBlank(),
+                roomKey = activeKey,
+                keyTag = activeKey.take(6),
                 statusText = when {
                     rxOnly -> "Listening (RX-only)"
                     mock -> "On air (mock)"
@@ -693,12 +714,32 @@ class WifiChatService : Service() {
         }
     }
 
+    // An empty key would select the engine's fixed-key public open channel.
+    // Refuse it: every chat session must stay encrypted.
     fun setRoomKey(key: String) {
+        if (key.isBlank()) return
         val session = sessionRef.get() ?: return
-        _state.value = _state.value.copy(openChannel = key.isBlank())
+        _state.value = _state.value.copy(
+            openChannel = false,
+            encrypted = true,
+            roomKey = key,
+            keyTag = key.take(6),
+        )
         scope.launch(Dispatchers.Default) {
             session.setKey(key)
         }
+    }
+
+    fun rotateRoomKey(): String {
+        val session = sessionRef.get() ?: return _state.value.roomKey
+        val next = session.rotateRoomKey()
+        _state.value = _state.value.copy(
+            openChannel = false,
+            encrypted = true,
+            roomKey = next,
+            keyTag = next.take(6),
+        )
+        return next
     }
 
     fun setNick(nick: String) {
@@ -765,7 +806,9 @@ class WifiChatService : Service() {
                 txFrames = obj.optLong("txFrames"),
                 rxFrames = obj.optLong("rxFrames"),
                 ssids = ssids,
-                openChannel = obj.optBoolean("open"),
+                openChannel = false,
+                encrypted = obj.optBoolean("encrypted", !obj.optBoolean("open")),
+                keyTag = obj.optString("keyTag", _state.value.keyTag),
                 identityNick = obj.optString("nick", _state.value.identityNick),
                 identityPeerId = obj.optString("peerId", _state.value.identityPeerId),
             )

@@ -2,6 +2,8 @@ package wifichat
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +14,21 @@ import (
 	"wifichat/pkg/ssid"
 )
 
+// randomRoomKey returns a fresh 128-bit CSPRNG room key as 32 lowercase hex
+// characters. It deliberately does not use math/rand: the room key is the only
+// secret protecting broadcast chat.
+func randomRoomKey() (string, error) {
+	var b [16]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("wifichat: cannot generate room key: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
 // SessionConfig holds the start-up parameters for a mobile chat session.
-// All fields are optional; empty values use engine defaults.
+// All fields are optional; empty values use engine defaults. An empty Key is
+// replaced with a freshly generated 128-bit room key — never with the public
+// open channel.
 type SessionConfig struct {
 	Nick        string
 	Key         string
@@ -49,10 +64,21 @@ func NewSession(host Host, cfg *SessionConfig, listener EventListener) (*Session
 	if cfg == nil {
 		cfg = &SessionConfig{}
 	}
+	conf := *cfg
+	// Never fall back to the fixed-key public open channel. If the platform did
+	// not persist a room key yet, create one here so every session is encrypted
+	// from the first frame, and let the UI read/persist it via RoomKey().
+	if conf.Key == "" {
+		key, err := randomRoomKey()
+		if err != nil {
+			return nil, err
+		}
+		conf.Key = key
+	}
 	s := &Session{
 		host:     host,
 		listener: listener,
-		cfg:      *cfg,
+		cfg:      conf,
 	}
 	if err := s.buildEngine(); err != nil {
 		return nil, err
@@ -67,17 +93,18 @@ func (s *Session) buildEngine() error {
 		download = "/data/local/tmp/wifichat-downloads"
 	}
 	opts := engine.Options{
-		Driver:      drv,
-		Nick:        s.cfg.Nick,
-		Passphrase:  s.cfg.Key,
-		Encoding:    ssid.ModeASCII91,
-		Prefix:      s.cfg.Prefix,
-		FrameLen:    s.cfg.FrameLen,
-		NoDecoy:     s.cfg.NoDecoy,
-		DecoySSID:   s.cfg.Decoy,
-		Stealth:     s.cfg.Stealth,
-		RXOnly:      s.cfg.RXOnly,
-		DownloadDir: download,
+		Driver:            drv,
+		Nick:              s.cfg.Nick,
+		Passphrase:        s.cfg.Key,
+		RequirePassphrase: true,
+		Encoding:          ssid.ModeASCII91,
+		Prefix:            s.cfg.Prefix,
+		FrameLen:          s.cfg.FrameLen,
+		NoDecoy:           s.cfg.NoDecoy,
+		DecoySSID:         s.cfg.Decoy,
+		Stealth:           s.cfg.Stealth,
+		RXOnly:            s.cfg.RXOnly,
+		DownloadDir:       download,
 		OnChat: func(m engine.ChatMessage) {
 			if s.listener == nil {
 				return
@@ -169,6 +196,8 @@ func (s *Session) StatusJSON() string {
 		"rxOnly":     s.cfg.RXOnly,
 		"stealth":    s.cfg.Stealth,
 		"open":       s.eng.IsOpenChannel(),
+		"encrypted":  !s.eng.IsOpenChannel(),
+		"keyTag":     s.KeyTag(),
 		"peers":      len(s.eng.ListPeers()),
 		"txFrames":   tx,
 		"rxFrames":   rx,
@@ -275,9 +304,52 @@ func (s *Session) SendDirectFile(peer, path string) error {
 	return s.eng.SendFile(ctx, peer, path)
 }
 
-// SetKey switches the room passphrase (Argon2id).
+// RoomKey returns the 128-bit room key in use. It is never empty once the
+// session exists; the platform should persist it so restarts keep the same
+// encrypted room and can share it as an invite.
+func (s *Session) RoomKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Key
+}
+
+// KeyTag is the short key id shown in the UI (same convention as the web
+// client: first six hex characters of the room key).
+func (s *Session) KeyTag() string {
+	k := s.RoomKey()
+	if len(k) > 6 {
+		return k[:6]
+	}
+	return k
+}
+
+// RotateRoomKey replaces the room key with a fresh random one and returns it.
+// Callers should persist and re-share the returned value.
+func (s *Session) RotateRoomKey() string {
+	key, err := randomRoomKey()
+	if err != nil {
+		if s.listener != nil {
+			s.listener.OnEvent("cannot rotate room key: " + err.Error())
+		}
+		return s.RoomKey()
+	}
+	s.SetKey(key)
+	return key
+}
+
+// SetKey switches the room passphrase (Argon2id). Empty keys are refused: the
+// engine's fixed-key public open channel is not an acceptable fallback for a
+// chat session.
 func (s *Session) SetKey(key string) {
+	if key == "" {
+		if s.listener != nil {
+			s.listener.OnEvent("refusing empty passphrase: encrypted channel required")
+		}
+		return
+	}
+	s.mu.Lock()
 	s.cfg.Key = key
+	s.mu.Unlock()
 	s.eng.SetPassphrase(key)
 }
 

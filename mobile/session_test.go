@@ -1,8 +1,10 @@
 package wifichat
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +148,67 @@ func (h *pairHost) ScanJSON() (string, error) {
 
 func (h *pairHost) RotateMAC() error { return nil }
 
+func TestSessionEncryptedByDefault(t *testing.T) {
+	l := &memListener{}
+	s, err := NewSession(&memHost{}, &SessionConfig{Nick: "alice"}, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := s.RoomKey()
+	if len(key) != 32 {
+		t.Fatalf("room key should be 128 bits (32 hex chars), got %q", key)
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		t.Fatalf("room key is not hex: %v", err)
+	}
+	assertEncrypted := func(when string) {
+		var st map[string]any
+		if err := json.Unmarshal([]byte(s.StatusJSON()), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st["open"] != false || st["encrypted"] != true {
+			t.Fatalf("%s: session fell back to the open channel: %v", when, st)
+		}
+	}
+	assertEncrypted("initial")
+
+	// An empty key must never disable encryption.
+	s.SetKey("")
+	if s.RoomKey() != key {
+		t.Fatal("SetKey(\"\") changed the room key")
+	}
+	assertEncrypted("after SetKey(\"\")")
+	l.mu.Lock()
+	refused := false
+	for _, e := range l.events {
+		if strings.Contains(e, "refusing empty passphrase") {
+			refused = true
+		}
+	}
+	l.mu.Unlock()
+	if !refused {
+		t.Fatal("SetKey(\"\") did not report the refused empty passphrase")
+	}
+
+	s.SetKey("shared-invite-key")
+	if s.RoomKey() != "shared-invite-key" {
+		t.Fatal("SetKey did not apply a shared invite key")
+	}
+	assertEncrypted("after SetKey")
+
+	rotated := s.RotateRoomKey()
+	if rotated == "shared-invite-key" || rotated != s.RoomKey() {
+		t.Fatalf("RotateRoomKey returned %q, room key is %q", rotated, s.RoomKey())
+	}
+	if len(rotated) != 32 {
+		t.Fatalf("rotated key is not 128 bits: %q", rotated)
+	}
+	assertEncrypted("after RotateRoomKey")
+	if s.KeyTag() != rotated[:6] {
+		t.Fatalf("KeyTag = %q, want %q", s.KeyTag(), rotated[:6])
+	}
+}
+
 func TestSessionMockAirRoundTrip255(t *testing.T) {
 	s, err := mockair.Listen("127.0.0.1:0")
 	if err != nil {
@@ -176,8 +239,9 @@ func TestSessionMockAirRoundTrip255(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// s1 generated its own random room key; s2 must share it to decrypt.
 	s2, err := NewSession(h2, &SessionConfig{
-		Nick: "bob", FrameLen: 255, NoDecoy: true,
+		Nick: "bob", Key: s1.RoomKey(), FrameLen: 255, NoDecoy: true,
 		DownloadDir: filepath.Join(dir, "dl2"),
 	}, l2)
 	if err != nil {
