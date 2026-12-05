@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airgap Lab — WiFiChat 协议可视化</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070b10'/%3E%3Ctext x='16' y='24' font-size='21' text-anchor='middle' fill='%2335dcc4'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="grid-bg"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">◈</div>
+    <div>
+      <h1>AIRGAP LAB <span class="thin">/ WiFiChat 协议可视化</span></h1>
+      <p>32 字节的 Wi-Fi 名称，是怎么把一个文件送出去的 —— 发送文本 → 分片 → 喷泉编码 → SSID → 扫描 → 解码</p>
+    </div>
+  </div>
+  <div class="topmeta">
+    <a class="badge link" href="../" title="返回 WiFiChat 聊天页">← WiFiChat 聊天</a>
+    <span class="badge" id="badge-kernel">◌ WASM 内核加载中…</span>
+    <span class="badge" id="badge-selftest">◌ 内核自检</span>
+    <span class="badge dim" id="badge-params"></span>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ============ 控制面板 ============ -->
+  <aside class="panel controls">
+    <h2><span class="idx">01</span> 控制台</h2>
+
+    <div class="field">
+      <label>演示载荷 <span class="muted" id="payload-meta"></span></label>
+      <select id="template">
+        <option value="notes">便签文本</option>
+        <option value="json">配置 JSON</option>
+        <option value="log">传感器日志</option>
+        <option value="poem">长段落</option>
+      </select>
+      <textarea id="payload" rows="4" spellcheck="false" readonly></textarea>
+      <div class="row">
+        <label class="filebtn">选择本地文件<input type="file" id="file-input" hidden></label>
+        <span class="hint" id="file-meta">最大 8 KB · 行尾随机串抑制压缩</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>片数 K <output id="out-k">20</output> <span class="muted">目标分片 / 代</span></label>
+      <input type="range" id="p-k" min="8" max="64" step="1" value="20">
+      <div class="scale"><span>8</span><span>32</span><span>64</span></div>
+    </div>
+
+    <div class="field">
+      <label>冗余率 <output id="out-red">55%</output> <span class="muted">盲发校验片</span></label>
+      <input type="range" id="p-red" min="0" max="150" step="5" value="55">
+      <div class="scale"><span>0%</span><span>75%</span><span>150%</span></div>
+    </div>
+
+    <div class="field">
+      <label>丢包率 <output id="out-loss">15%</output> <span class="muted">每个 beacon 独立</span></label>
+      <input type="range" id="p-loss" min="0" max="80" step="1" value="15">
+      <div class="scale"><span>0%</span><span>40%</span><span>80%</span></div>
+    </div>
+
+    <div class="field">
+      <label>扫描间隔 <output id="out-scan">12 ms</output> <span class="muted">接收端</span></label>
+      <input type="range" id="p-scan" min="5" max="80" step="1" value="12">
+      <div class="scale"><span>5</span><span>40</span><span>80 ms</span></div>
+    </div>
+
+    <div class="field">
+      <label>SSID 槽位 <output id="out-slots">1</output> <span class="muted">并行 beacon</span></label>
+      <input type="range" id="p-slots" min="1" max="8" step="1" value="1">
+      <div class="scale"><span>1</span><span>4</span><span>8</span></div>
+    </div>
+
+    <div class="field">
+      <label>动画速度 <span class="muted">慢放不影响仿真时间</span></label>
+      <select id="speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </div>
+
+    <div class="buttons">
+      <button id="btn-run" class="primary">▶ 开始传输</button>
+      <button id="btn-step">单步</button>
+      <button id="btn-reset">重置</button>
+    </div>
+
+    <div class="legend">
+      <div><i class="sw tag"></i> 4B 帧 MAC tag</div>
+      <div><i class="sw hdr"></i> 6B DataFrame 头</div>
+      <div><i class="sw dat"></i> 16B 喷泉分片</div>
+      <div><i class="sw amb"></i> 环境 Wi-Fi 名称</div>
+    </div>
+  </aside>
+
+  <!-- ============ 流水线 ============ -->
+  <section class="pipeline">
+    <div class="flowbar" id="flowbar">
+      <div class="flownode" data-phase="0"><b>①</b><span>发送文本</span></div>
+      <div class="flowarrow">→</div>
+      <div class="flownode" data-phase="1"><b>②</b><span>分片</span></div>
+      <div class="flowarrow">→</div>
+      <div class="flownode" data-phase="2"><b>③</b><span>喷泉编码</span></div>
+      <div class="flowarrow">→</div>
+      <div class="flownode" data-phase="3"><b>④</b><span>编码成 SSID</span></div>
+      <div class="flowarrow">→</div>
+      <div class="flownode" data-phase="4"><b>⑤</b><span>接收端扫描</span></div>
+      <div class="flowarrow">→</div>
+      <div class="flownode" data-phase="5"><b>⑥</b><span>解码</span></div>
+    </div>
+
+    <div class="stages">
+      <!-- 1 文本 / 信封 -->
+      <article class="stage" id="stage-0">
+        <header><span class="tagnum">01</span><h3>发送文本 · 加密信封</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="mini" id="txt-preview"></div>
+          <div class="struct" id="env-struct"></div>
+          <p class="hint" id="env-note">等待开始</p>
+        </div>
+      </article>
+
+      <!-- 2 分片 -->
+      <article class="stage" id="stage-1">
+        <header><span class="tagnum">02</span><h3>分片 · 16 B / 片</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="chunkgrid" id="chunks"></div>
+          <p class="hint" id="chunk-note">信封按 16 字节切成 K 片，末片补零。</p>
+        </div>
+      </article>
+
+      <!-- 3 喷泉 -->
+      <article class="stage" id="stage-2">
+        <header><span class="tagnum">03</span><h3>喷泉编码 · Cauchy GF(256)</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="matrix-wrap"><canvas id="matrix" width="480" height="150"></canvas></div>
+          <p class="hint" id="fec-note">seq &lt; K 为系统片，seq ≥ K 为 MDS 校验片；任意 K 个不同 seq 都可逆。</p>
+        </div>
+      </article>
+
+      <!-- 4 SSID -->
+      <article class="stage" id="stage-3">
+        <header><span class="tagnum">04</span><h3>编码成 SSID · ASCII91</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="wifi-card" id="wifi-card"><span class="wifi-ico">▂▄▆</span><code id="ssid-text">································</code></div>
+          <div class="bytestrip" id="bytestrip"></div>
+          <div class="wifi-list" id="wifi-list"></div>
+        </div>
+      </article>
+
+      <!-- 5 扫描 -->
+      <article class="stage" id="stage-4">
+        <header><span class="tagnum">05</span><h3>接收端扫描 · SimMedium</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="scan-head"><span class="radar" id="radar"></span><span id="scan-meta">dwell 10 ms · 扫描间隔 12 ms</span></div>
+          <div class="scanlist" id="scanlist"></div>
+        </div>
+      </article>
+
+      <!-- 6 解码 -->
+      <article class="stage" id="stage-5">
+        <header><span class="tagnum">06</span><h3>解码 · Gauss-Jordan</h3><i class="dot"></i></header>
+        <div class="stage-body">
+          <div class="rankbar" id="rankbar"></div>
+          <div class="rankmeta" id="rankmeta">rank 0 / 0</div>
+          <div class="ackline" id="ackline">ARQ：等待扫描结果</div>
+          <div class="result" id="result"></div>
+        </div>
+      </article>
+    </div>
+
+    <details class="about">
+      <summary>关于这个演示 · 与 Go 源码的对应关系</summary>
+      <div class="about-body" id="about-body"></div>
+    </details>
+  </section>
+
+  <!-- ============ 遥测 ============ -->
+  <aside class="panel telemetry">
+    <h2><span class="idx">02</span> 遥测</h2>
+    <div class="statgrid" id="statgrid"></div>
+
+    <div class="chartbox">
+      <div class="chart-title">吞吐曲线 <span class="muted">B/s · 仿真时间</span></div>
+      <canvas id="chart" width="360" height="190"></canvas>
+      <div class="chart-legend"><span><i class="ln inst"></i> 瞬时有效</span><span><i class="ln avg"></i> 累计平均</span><span><i class="ln cap"></i> 理论上限</span></div>
+    </div>
+
+    <div class="logbox">
+      <div class="chart-title">事件日志</div>
+      <div class="log" id="log"></div>
+    </div>
+  </aside>
+</main>
+
+<footer class="footer">
+  <span>Airgap Lab · 纯前端 · 无需网卡 · 算法内核由 wifichat 的 Go 包编译为 WebAssembly</span>
+  <span id="footer-status"></span>
+</footer>
+
+<script src="wasm_exec.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

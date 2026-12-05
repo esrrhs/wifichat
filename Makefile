@@ -1,4 +1,4 @@
-.PHONY: all build test clean run android android-apk android-aab mockair mockairfs boardsrv web boardsrv-e2e
+.PHONY: all build test clean run android android-apk android-aab mockair mockairfs boardsrv web boardsrv-e2e airgap-lab
 
 BINARY=bin/wifichat
 
@@ -55,3 +55,17 @@ boardsrv: web
 # Dual CLI clients + CLI↔web WASM chat over boardsrv (needs Chrome/Chromium).
 boardsrv-e2e: boardsrv build
 	bash scripts/ci_boardsrv_e2e.sh
+
+# Airgap Lab: pure-browser visualizer. The WASM kernel is compiled from the
+# real pkg/fec, pkg/ssid, pkg/protocol and pkg/crypto code (no new protocol).
+# The page is also copied into the embedded web UI so boardsrv serves it at
+# /lab/ (the chat page stays the root and links to it as "原理").
+# Standalone: serve the folder over HTTP (file:// cannot fetch the .wasm).
+airgap-lab:
+	@mkdir -p airgap-lab pkg/boardsrv/web/lab
+	cp "$(shell go env GOROOT)/lib/wasm/wasm_exec.js" airgap-lab/wasm_exec.js
+	GOOS=js GOARCH=wasm go build -o airgap-lab/lab.wasm ./cmd/airgaplab
+	cp airgap-lab/index.html airgap-lab/style.css airgap-lab/app.js \
+		airgap-lab/wasm_exec.js airgap-lab/lab.wasm pkg/boardsrv/web/lab/
+	@echo "integrated:  bin/boardsrv -listen 127.0.0.1:7490  →  chat at /, lab at /lab/"
+	@echo "standalone:  python -m http.server 7491 --directory airgap-lab  (demo-only site)"

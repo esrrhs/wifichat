@@ -5,6 +5,9 @@ body{margin:0 auto;max-width:74rem;padding:1.25rem;font:15px/1.5 system-ui,sans-
 header{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:.8rem}
 h1{margin:0 0 .2rem;font-size:1.5rem}
 button.small{padding:.35rem .7rem;font-size:.85rem}
+.head-actions{display:flex;align-items:center;gap:.6rem;flex-shrink:0}
+.navlink{padding:.35rem .7rem;font-size:.85rem;font-weight:600;color:var(--acc);border:1px solid #314055;border-radius:8px;background:#141c26;text-decoration:none;white-space:nowrap}
+.navlink:hover{border-color:var(--acc);background:#182a20}
 .sub,.hint,.status,.meta{color:var(--muted);font-size:.9rem}
 .meta.warn{color:var(--warn);font-weight:600}
 .join label{display:block;margin:.5rem 0}
