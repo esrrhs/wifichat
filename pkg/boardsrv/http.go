@@ -39,10 +39,19 @@ func (s *Server) handler() http.Handler {
 	if info, err := fs.Stat(webFS, "web/wifichat.wasm"); err == nil {
 		wasmSize = info.Size()
 	}
+	labWasmSize := int64(0)
+	if info, err := fs.Stat(webFS, "web/lab/lab.wasm"); err == nil {
+		labWasmSize = info.Size()
+	}
 	mux.HandleFunc("/wifichat.wasm.size", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = io.WriteString(w, itoa64(wasmSize))
+	})
+	mux.HandleFunc("/lab/lab.wasm.size", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, itoa64(labWasmSize))
 	})
 	mux.HandleFunc("/ws", s.handleWebSocket)
 	mux.HandleFunc("/r/", s.handleRoomOrWS)

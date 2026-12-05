@@ -17,6 +17,48 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const hex2 = (n) => n.toString(16).padStart(2, "0");
 const u8 = (v) => new Uint8Array(v);
 
+function fmtBytes(n) {
+  if (!Number.isFinite(n) || n < 0) n = 0;
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" :
+    n >= 1024 ? Math.round(n / 1024) + " KB" : Math.round(n) + " B";
+}
+function fmtDuration(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "—";
+  return sec < 60 ? Math.ceil(sec) + " 秒" : Math.ceil(sec / 60) + " 分钟";
+}
+function setBootProgress(loaded, total, startedAt) {
+  const pct = total > 0 ? Math.min(97, Math.round(loaded / total * 97)) : Math.min(90, Math.round(loaded / (4 * 1024 * 1024) * 90));
+  $("boot-fill").style.width = pct + "%";
+  $("boot-percent").textContent = pct + "%";
+  $("boot-progress").setAttribute("aria-valuenow", String(pct));
+  const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);
+  const speed = loaded / elapsed;
+  const eta = total > loaded && speed > 0 ? "预计还需 " + fmtDuration((total - loaded) / speed) : "正在收尾…";
+  $("boot-detail").textContent = fmtBytes(loaded) + (total > 0 ? " / " + fmtBytes(total) : " 已接收") +
+    " · " + fmtBytes(speed) + "/s · " + eta;
+}
+function setBootStage(text) { $("boot-stage").textContent = text; }
+function setBootDone() {
+  $("boot-fill").style.width = "100%";
+  $("boot-percent").textContent = "100%";
+  $("boot-progress").setAttribute("aria-valuenow", "100");
+}
+function showBootError(msg) {
+  const card = $("boot-card");
+  $("boot-overlay").classList.remove("hidden");
+  card.classList.add("is-error");
+  $("boot-retry").classList.remove("hidden");
+  setBootStage("内核加载失败");
+  $("boot-detail").textContent = msg;
+  setBadge("badge-kernel", "✗ 内核加载失败: " + msg, "bad");
+  $("footer-status").textContent = msg;
+}
+function hideBoot() { $("boot-overlay").classList.add("hidden"); }
+function setControlsEnabled(on) {
+  document.body.classList.toggle("booting", !on);
+  document.querySelectorAll(".controls button, .controls select, .controls input").forEach((el) => { el.disabled = !on; });
+}
+
 let L = null;              // WCLab WASM API
 let CFG = null;            // constants derived from the real codec
 let timer = null;
@@ -39,14 +81,48 @@ let fileName = "airgap-note.txt";
  * WASM boot + kernel self-test (real round trip, no animation)         *
  * ------------------------------------------------------------------ */
 async function boot() {
+  setControlsEnabled(false);
   try {
+    if (typeof Go !== "function") throw new Error("wasm_exec.js 缺失或加载失败");
     const go = new Go();
+    const startedAt = performance.now();
+    // boardsrv/nginx gzip responses are chunked and have no Content-Length.
+    // A tiny endpoint reports the decoded size; standalone static servers
+    // usually provide Content-Length directly, so use that as fallback.
+    const sizePromise = fetch(new URL("lab.wasm.size", location.href), { cache: "no-store" })
+      .then((r) => r.ok ? r.text() : Promise.reject(new Error("size unavailable")))
+      .then((v) => Number(v) || 0)
+      .catch(() => 0);
+    setBootStage("正在下载 WebAssembly 算法内核…");
     const resp = await fetch("lab.wasm");
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    const { instance } = await WebAssembly.instantiate(await resp.arrayBuffer(), go.importObject);
+    if (!resp.ok) throw new Error("lab.wasm HTTP " + resp.status);
+    const total = await sizePromise || Number(resp.headers.get("Content-Length")) || 0;
+    let bytes;
+    if (resp.body && resp.body.getReader) {
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        setBootProgress(loaded, total, startedAt);
+      }
+      bytes = new Uint8Array(loaded);
+      let off = 0;
+      for (const chunk of chunks) { bytes.set(chunk, off); off += chunk.byteLength; }
+    } else {
+      bytes = new Uint8Array(await resp.arrayBuffer());
+      setBootProgress(bytes.byteLength, total, startedAt);
+    }
+    setBootStage("正在编译 WebAssembly 内核…");
+    setBootProgress(total || bytes.byteLength, total || bytes.byteLength, startedAt);
+    const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
     go.run(instance).catch((e) => console.error("wasm main:", e)); // main blocks on a channel
+    setBootStage("正在初始化真实 Go 协议包…");
     for (let i = 0; i < 300 && !window.WCLab; i++) await new Promise((r) => setTimeout(r, 10));
-    if (!window.WCLab) throw new Error("WCLab export missing");
+    if (!window.WCLab) throw new Error("WCLab 导出未就绪");
     L = window.WCLab;
     CFG = L.init("airgap-lab-demo-key");
     if (!CFG.ok) throw new Error(CFG.error);
@@ -55,9 +131,13 @@ async function boot() {
     selfTest();
     buildAbout();
     resetSim();
+    setBootStage("内核就绪");
+    setBootDone();
+    setControlsEnabled(true);
+    hideBoot();
   } catch (e) {
-    setBadge("badge-kernel", "✗ 内核加载失败: " + e.message, "bad");
-    $("footer-status").textContent = e.message;
+    const msg = String(e && e.message || e);
+    showBootError(msg);
     console.error(e);
   }
 }
@@ -710,6 +790,7 @@ function wire() {
     };
     r.readAsArrayBuffer(f);
   });
+  $("boot-retry").addEventListener("click", () => location.reload());
 }
 
 // Small read/write handle for the browser console and automated checks.

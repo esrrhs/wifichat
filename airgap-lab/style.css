@@ -13,6 +13,27 @@ body{min-height:100vh;position:relative;overflow-x:hidden}
 body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
   background:radial-gradient(ellipse 60% 40% at 50% -10%,rgba(53,220,196,.10),transparent 70%)}
 .topbar,main,.footer{position:relative;z-index:1}
+.hidden{display:none !important}
+.booting .controls{pointer-events:none;opacity:.72;filter:saturate(.65)}
+.booting .controls button:disabled,.booting .controls select:disabled{cursor:wait}
+
+/* ---------- WASM boot progress ---------- */
+.boot-overlay{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:rgba(3,7,11,.78);backdrop-filter:blur(7px)}
+.boot-card{width:min(440px,100%);padding:22px 24px;border:1px solid rgba(53,220,196,.38);border-radius:14px;background:linear-gradient(145deg,rgba(16,27,38,.97),rgba(9,17,24,.97));box-shadow:0 20px 70px rgba(0,0,0,.55),0 0 28px rgba(53,220,196,.08) inset}
+.boot-head{display:flex;align-items:baseline;justify-content:space-between;gap:14px}
+.boot-head h2{margin:0;font-size:14px;letter-spacing:.08em;color:var(--cy)}
+.boot-head strong{font-size:24px;color:var(--gr);font-variant-numeric:tabular-nums}
+.boot-stage{margin:14px 0 8px;color:var(--ink);font-size:12px}
+.boot-progress{height:9px;border:1px solid var(--line);border-radius:99px;background:#060c12;overflow:hidden}
+.boot-fill{height:100%;width:0;background:linear-gradient(90deg,#168f82,var(--cy),var(--gr));box-shadow:0 0 12px rgba(53,220,196,.5);transition:width .12s linear}
+.boot-detail{margin:8px 0 12px;color:var(--muted);font-size:10.5px;font-variant-numeric:tabular-nums}
+.boot-hint{margin:0 0 14px;color:var(--dim);font-size:10px;line-height:1.6}
+.boot-card button{width:100%;padding:9px;border:1px solid rgba(53,220,196,.6);border-radius:8px;background:rgba(53,220,196,.12);color:var(--cy);font-family:var(--mono);font-weight:700;cursor:pointer}
+.boot-card button:hover{background:rgba(53,220,196,.2)}
+.boot-card.is-error{border-color:rgba(255,107,122,.55)}
+.boot-card.is-error .boot-head h2,.boot-card.is-error .boot-stage{color:var(--rd)}
+.boot-card.is-error .boot-fill{background:var(--rd);box-shadow:none}
+.boot-card.is-error button{border-color:rgba(255,107,122,.6);background:rgba(255,107,122,.1);color:var(--rd)}
 
 /* ---------- header ---------- */
 .topbar{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:16px 22px;border-bottom:1px solid var(--line);background:rgba(7,11,16,.86);backdrop-filter:blur(8px)}

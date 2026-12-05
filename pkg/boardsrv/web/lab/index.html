@@ -7,8 +7,24 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070b10'/%3E%3Ctext x='16' y='24' font-size='21' text-anchor='middle' fill='%2335dcc4'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="booting">
 <div class="grid-bg"></div>
+
+<div class="boot-overlay" id="boot-overlay" aria-live="polite">
+  <section class="boot-card" id="boot-card">
+    <div class="boot-head">
+      <h2>正在准备协议内核</h2>
+      <strong id="boot-percent">0%</strong>
+    </div>
+    <p class="boot-stage" id="boot-stage">正在下载 WebAssembly 算法内核…</p>
+    <div class="boot-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress">
+      <div class="boot-fill" id="boot-fill"></div>
+    </div>
+    <p class="boot-detail" id="boot-detail">正在连接服务器…</p>
+    <p class="boot-hint">首次打开需要下载约 1.2 MB（压缩）内核；加载完成后才能开始传输。</p>
+    <button id="boot-retry" class="hidden" type="button">重新加载</button>
+  </section>
+</div>
 
 <header class="topbar">
   <div class="brand">
@@ -33,7 +49,7 @@
 
     <div class="field">
       <label>演示载荷 <span class="muted" id="payload-meta"></span></label>
-      <select id="template">
+      <select disabled id="template">
         <option value="notes">便签文本</option>
         <option value="json">配置 JSON</option>
         <option value="log">传感器日志</option>
@@ -41,44 +57,44 @@
       </select>
       <textarea id="payload" rows="4" spellcheck="false" readonly></textarea>
       <div class="row">
-        <label class="filebtn">选择本地文件<input type="file" id="file-input" hidden></label>
+        <label class="filebtn">选择本地文件<input disabled type="file" id="file-input" hidden></label>
         <span class="hint" id="file-meta">最大 8 KB · 行尾随机串抑制压缩</span>
       </div>
     </div>
 
     <div class="field">
       <label>片数 K <output id="out-k">20</output> <span class="muted">目标分片 / 代</span></label>
-      <input type="range" id="p-k" min="8" max="64" step="1" value="20">
+      <input disabled type="range" id="p-k" min="8" max="64" step="1" value="20">
       <div class="scale"><span>8</span><span>32</span><span>64</span></div>
     </div>
 
     <div class="field">
       <label>冗余率 <output id="out-red">55%</output> <span class="muted">盲发校验片</span></label>
-      <input type="range" id="p-red" min="0" max="150" step="5" value="55">
+      <input disabled type="range" id="p-red" min="0" max="150" step="5" value="55">
       <div class="scale"><span>0%</span><span>75%</span><span>150%</span></div>
     </div>
 
     <div class="field">
       <label>丢包率 <output id="out-loss">15%</output> <span class="muted">每个 beacon 独立</span></label>
-      <input type="range" id="p-loss" min="0" max="80" step="1" value="15">
+      <input disabled type="range" id="p-loss" min="0" max="80" step="1" value="15">
       <div class="scale"><span>0%</span><span>40%</span><span>80%</span></div>
     </div>
 
     <div class="field">
       <label>扫描间隔 <output id="out-scan">12 ms</output> <span class="muted">接收端</span></label>
-      <input type="range" id="p-scan" min="5" max="80" step="1" value="12">
+      <input disabled type="range" id="p-scan" min="5" max="80" step="1" value="12">
       <div class="scale"><span>5</span><span>40</span><span>80 ms</span></div>
     </div>
 
     <div class="field">
       <label>SSID 槽位 <output id="out-slots">1</output> <span class="muted">并行 beacon</span></label>
-      <input type="range" id="p-slots" min="1" max="8" step="1" value="1">
+      <input disabled type="range" id="p-slots" min="1" max="8" step="1" value="1">
       <div class="scale"><span>1</span><span>4</span><span>8</span></div>
     </div>
 
     <div class="field">
       <label>动画速度 <span class="muted">慢放不影响仿真时间</span></label>
-      <select id="speed">
+      <select disabled id="speed">
         <option value="0.5">0.5×</option>
         <option value="1" selected>1×</option>
         <option value="2">2×</option>
@@ -87,9 +103,9 @@
     </div>
 
     <div class="buttons">
-      <button id="btn-run" class="primary">▶ 开始传输</button>
-      <button id="btn-step">单步</button>
-      <button id="btn-reset">重置</button>
+      <button disabled id="btn-run" class="primary">▶ 开始传输</button>
+      <button disabled id="btn-step">单步</button>
+      <button disabled id="btn-reset">重置</button>
     </div>
 
     <div class="legend">
@@ -205,6 +221,7 @@
   <span id="footer-status"></span>
 </footer>
 
+<script>document.querySelectorAll(".controls button, .controls select, .controls input").forEach(function (el) { el.disabled = true; });</script>
 <script src="wasm_exec.js"></script>
 <script src="app.js"></script>
 </body>
