@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Dual-emulator shared-folder mock verification for local use and GitHub Actions.
-# Asserts: mutual Hello discovery, a public message, a same-passphrase room
-# message, a DM that does not leak into Public or Room, and a small file
-# sent through an adb/service hook (no UI file picker).
+# Asserts: mutual Hello discovery under a shared encrypted room key, bidirectional
+# room chat, a same-key room message with a different-key isolation check, a DM
+# that does not leak into Room, and a small file sent through an adb/service hook
+# (no UI file picker). The Android app no longer has an unencrypted Public tab —
+# every session requires a non-empty room key — so this script never clears the key.
 # Does not wait for the 60s PeerTTL leave (too long for CI); that path is
 # covered by pkg/engine tests and local screenshots.
 set -euo pipefail
@@ -34,6 +36,9 @@ SERIAL_A="${SERIAL_A:-emulator-5554}"
 SERIAL_B="${SERIAL_B:-emulator-5556}"
 BOOT_EMULATORS="${BOOT_EMULATORS:-1}"
 MEM="${EMULATOR_MEMORY:-1536}"
+# Both emulators must share the same room key: the app auto-generates a random
+# 128-bit key when none is supplied, and Hello/chat frames are sealed with it.
+SHARED_KEY="${SHARED_KEY:-ci-mock-shared-room}"
 
 log() { printf '>> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -243,14 +248,16 @@ grant_perms() {
 }
 
 launch_mock() {
-  local serial="$1" nick="$2"
+  local serial="$1" nick="$2" key="${3:-$SHARED_KEY}"
   wake "$serial"
   "$ADB" -s "$serial" install -r -t "$APK" >/dev/null
   "$ADB" -s "$serial" shell pm clear "$PKG" >/dev/null 2>&1 || true
   grant_perms "$serial"
   "$ADB" -s "$serial" logcat -c || true
   # Quote the entire device command so extras survive the remote shell.
-  "$ADB" -s "$serial" shell "am start -n $ACTIVITY --ez mock true --es nick '$nick' --es mock_id '$nick' --es mock_dir '$GUEST_DIR'"
+  # Always pass a shared room key: without it each app invents its own and
+  # mutual discovery / chat stay at peers 0 / rx 0.
+  "$ADB" -s "$serial" shell "am start -n $ACTIVITY --ez mock true --es nick '$nick' --es key '$key' --es mock_id '$nick' --es mock_dir '$GUEST_DIR'"
 }
 
 start_link() {
@@ -339,30 +346,30 @@ log "devices: $SERIAL_A $SERIAL_B"
 mount_share "$SERIAL_A"
 mount_share "$SERIAL_B"
 
-launch_mock "$SERIAL_A" "alice"
-launch_mock "$SERIAL_B" "bob"
+launch_mock "$SERIAL_A" "alice" "$SHARED_KEY"
+launch_mock "$SERIAL_B" "bob" "$SHARED_KEY"
 sleep 4
 
-log "waiting for mutual discovery"
+log "waiting for mutual discovery (shared encrypted room)"
 wait_text "$SERIAL_A" "peers 1" 40
 wait_text "$SERIAL_B" "peers 1" 40
 log "PASS: mutual heartbeat discovery"
 
-PUB_A="public from alice $(date +%s)"
-PUB_B="public from bob $(date +%s)"
-mock_send "$SERIAL_A" "$PUB_A"
+ROOM_A="room from alice $(date +%s)"
+ROOM_B="room from bob $(date +%s)"
+mock_send "$SERIAL_A" "$ROOM_A"
 sleep 6
-wait_text "$SERIAL_B" "$PUB_A" 25
-mock_send "$SERIAL_B" "$PUB_B"
+wait_text "$SERIAL_B" "$ROOM_A" 25
+mock_send "$SERIAL_B" "$ROOM_B"
 sleep 6
-wait_text "$SERIAL_A" "$PUB_B" 25
-log "PASS: public chat both directions"
+wait_text "$SERIAL_A" "$ROOM_B" 25
+log "PASS: encrypted room chat both directions"
 
-ROOM_KEY="room-sun"
+ALT_KEY="room-sun"
 ROOM_MSG="room hello from alice $(date +%s)"
 WRONG_MSG="room moon from bob $(date +%s)"
-start_link "$SERIAL_A" "alice" "$ROOM_KEY"
-start_link "$SERIAL_B" "bob" "$ROOM_KEY"
+start_link "$SERIAL_A" "alice" "$ALT_KEY"
+start_link "$SERIAL_B" "bob" "$ALT_KEY"
 sleep 5
 wait_text "$SERIAL_A" "peers 1" 30
 wait_text "$SERIAL_B" "peers 1" 30
@@ -384,9 +391,10 @@ if has_text "$SERIAL_A" "$WRONG_MSG"; then
 fi
 log "PASS: room message with same passphrase; different passphrase did not leak"
 
-# Re-open public channel (empty key) so DMs can be sent after rediscovery.
-start_link "$SERIAL_A" "alice" ""
-start_link "$SERIAL_B" "bob" ""
+# Rejoin the shared encrypted room (empty key is refused by the app) so DMs
+# can be sent after rediscovery.
+start_link "$SERIAL_A" "alice" "$SHARED_KEY"
+start_link "$SERIAL_B" "bob" "$SHARED_KEY"
 sleep 5
 wait_text "$SERIAL_A" "peers 1" 30
 wait_text "$SERIAL_B" "peers 1" 30
@@ -394,11 +402,6 @@ DM_MSG="dm only from alice $(date +%s)"
 mock_send "$SERIAL_A" "@bob $DM_MSG"
 sleep 8
 wake "$SERIAL_B"
-tap_label "$SERIAL_B" "Public" || true
-sleep 1
-if has_text "$SERIAL_B" "$DM_MSG"; then
-  die "DM leaked into bob's Public tab"
-fi
 tap_label "$SERIAL_B" "Room" || true
 sleep 1
 if has_text "$SERIAL_B" "$DM_MSG"; then
@@ -409,20 +412,20 @@ sleep 1
 # DM tab may require selecting the peer; also accept the message anywhere in the
 # dump after opening DM, or in logcat.
 if has_text "$SERIAL_B" "$DM_MSG"; then
-  log "PASS: DM arrived and did not leak to Public/Room"
+  log "PASS: DM arrived and did not leak to Room"
 else
   if "$ADB" -s "$SERIAL_B" logcat -d | grep -F -q "$DM_MSG"; then
-    log "PASS: DM arrived in logcat and did not leak to Public/Room"
+    log "PASS: DM arrived in logcat and did not leak to Room"
   else
     ui_texts "$SERIAL_B" || true
     die "DM did not arrive on bob"
   fi
 fi
 
-# Small public file via the service hook (file picker is too heavy here).
-# Re-open the public channel after the DM so the file is a broadcast.
-start_link "$SERIAL_A" "alice" ""
-start_link "$SERIAL_B" "bob" ""
+# Small room file via the service hook (file picker is too heavy here).
+# Stay on the shared encrypted room so the broadcast is sealed with SHARED_KEY.
+start_link "$SERIAL_A" "alice" "$SHARED_KEY"
+start_link "$SERIAL_B" "bob" "$SHARED_KEY"
 sleep 5
 wait_text "$SERIAL_A" "peers 1" 30
 wait_text "$SERIAL_B" "peers 1" 30
@@ -434,7 +437,7 @@ mock_send_file "$SERIAL_A" "$FILE_PATH"
 # A single 10s sleep failed CI with the transfer still at 90% (ETA 2s).
 FILE_WAIT="${FILE_WAIT:-60}"
 wake "$SERIAL_A"; wake "$SERIAL_B"
-tap_label "$SERIAL_B" "Public" || true
+tap_label "$SERIAL_B" "Room" || true
 file_arrived=0
 file_via=""
 i=0
@@ -454,7 +457,7 @@ while (( i < FILE_WAIT )); do
   i=$((i + 2))
 done
 if [[ "$file_arrived" == "1" ]]; then
-  log "PASS: public file arrived in bob's $file_via"
+  log "PASS: room file arrived in bob's $file_via"
 else
   ui_texts "$SERIAL_B" || true
   die "file $FILE_NAME did not arrive on bob after ${FILE_WAIT}s"
