@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -15,11 +16,21 @@ import (
 )
 
 // Client is one connection to a boardsrv room. It implements board.Board.
+// When AutoReconnect is enabled (the default for Dial/DialOpts), a dropped
+// connection is re-joined with exponential backoff and the last frame is
+// republished after a successful handshake.
 type Client struct {
-	addr string
-	room string
-	id   string
-	role Role
+	addr  string
+	room  string
+	id    string
+	role  Role
+	token string
+	tls   *tls.Config
+	dial  func(ctx context.Context, addr string) (net.Conn, error)
+
+	autoReconnect bool
+	minBackoff    time.Duration
+	maxBackoff    time.Duration
 
 	mu       sync.Mutex
 	conn     net.Conn
@@ -32,6 +43,7 @@ type Client struct {
 	boards   map[string]board.Frame // id -> latest, including own
 	readDone chan struct{}
 	helloCh  chan error
+	onDisc   chan struct{} // closed when current readLoop ends
 }
 
 // DialOptions configures a client connection.
@@ -40,9 +52,18 @@ type DialOptions struct {
 	Room string
 	ID   string
 	Role Role
-	// Dial, if set, opens the transport (TCP by default). The web client
+	// Token is an optional server admission secret (not the room encryption key).
+	Token string
+	// TLS, if set, dials with TLS. Leave nil for plaintext.
+	TLS *tls.Config
+	// Dial, if set, opens the transport (TCP/TLS by default). The web client
 	// supplies a WebSocket connection here.
 	Dial func(ctx context.Context, addr string) (net.Conn, error)
+	// AutoReconnect keeps re-joining after a drop until Close. Defaults to true.
+	// Set to a non-nil false via DisableReconnect.
+	DisableReconnect bool
+	MinBackoff       time.Duration
+	MaxBackoff       time.Duration
 }
 
 // Dial connects as a writer (a chatting client) and completes the handshake.
@@ -76,36 +97,86 @@ func DialOpts(ctx context.Context, opts DialOptions) (*Client, error) {
 	if err := validateToken("clientID", opts.ID, maxIDLen); err != nil {
 		return nil, fmt.Errorf("boardsrv: %w", err)
 	}
-	c := &Client{
-		addr:     opts.Addr,
-		room:     opts.Room,
-		id:       opts.ID,
-		role:     opts.Role,
-		boards:   make(map[string]board.Frame),
-		readDone: make(chan struct{}),
-		helloCh:  make(chan error, 1),
+	if opts.Token != "" {
+		if err := validateJoinToken(opts.Token); err != nil {
+			return nil, fmt.Errorf("boardsrv: %w", err)
+		}
 	}
-	dial := opts.Dial
-	if dial == nil {
-		dial = defaultDial
+	minBO := opts.MinBackoff
+	if minBO <= 0 {
+		minBO = 500 * time.Millisecond
+	}
+	maxBO := opts.MaxBackoff
+	if maxBO <= 0 {
+		maxBO = 15 * time.Second
+	}
+	if maxBO < minBO {
+		maxBO = minBO
+	}
+	c := &Client{
+		addr:          opts.Addr,
+		room:          opts.Room,
+		id:            opts.ID,
+		role:          opts.Role,
+		token:         opts.Token,
+		tls:           opts.TLS,
+		dial:          opts.Dial,
+		autoReconnect: !opts.DisableReconnect,
+		minBackoff:    minBO,
+		maxBackoff:    maxBO,
+		boards:        make(map[string]board.Frame),
+		helloCh:       make(chan error, 1),
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := c.connectOnce(ctx); err != nil {
+		return nil, err
+	}
+	if c.autoReconnect {
+		go c.reconnectLoop()
+	}
+	return c, nil
+}
+
+func (c *Client) connectOnce(ctx context.Context) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return fmt.Errorf("boardsrv: client closed")
+	}
+	c.helloed = false
+	c.helloCh = make(chan error, 1)
+	c.readDone = make(chan struct{})
+	c.onDisc = make(chan struct{})
+	c.mu.Unlock()
+
+	dial := c.dial
+	if dial == nil {
+		if c.tls != nil {
+			dial = c.tlsDial
+		} else {
+			dial = defaultDial
+		}
+	}
 	conn, err := dial(ctx, c.addr)
 	if err != nil {
-		return nil, fmt.Errorf("boardsrv: dial %s: %w", c.addr, err)
+		return fmt.Errorf("boardsrv: dial %s: %w", c.addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 	}
+	c.mu.Lock()
 	c.conn = conn
 	c.w = bufio.NewWriter(conn)
+	c.mu.Unlock()
+
 	go c.readLoop(conn)
 
-	if err := c.writeLine(formatJoin(c.room, c.id, c.role)); err != nil {
+	if err := c.writeLine(formatJoin(c.room, c.id, c.role, c.token)); err != nil {
 		_ = conn.Close()
-		return nil, err
+		<-c.readDone
+		return err
 	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
@@ -113,16 +184,71 @@ func DialOpts(ctx context.Context, opts DialOptions) (*Client, error) {
 	case err := <-c.helloCh:
 		if err != nil {
 			_ = conn.Close()
-			return nil, err
+			<-c.readDone
+			return err
 		}
 	case <-ctx.Done():
 		_ = conn.Close()
-		return nil, ctx.Err()
+		<-c.readDone
+		return ctx.Err()
 	case <-timer.C:
 		_ = conn.Close()
-		return nil, fmt.Errorf("boardsrv: handshake timeout to %s", c.addr)
+		<-c.readDone
+		return fmt.Errorf("boardsrv: handshake timeout to %s", c.addr)
 	}
-	return c, nil
+
+	// Re-publish last frame after (re)connect so peers see us again.
+	c.mu.Lock()
+	last := append([]byte(nil), c.last...)
+	c.mu.Unlock()
+	if c.role == RoleWriter && last != nil {
+		_ = c.writeLine(formatSet(last))
+	}
+	return nil
+}
+
+func (c *Client) reconnectLoop() {
+	backoff := c.minBackoff
+	for {
+		c.mu.Lock()
+		disc := c.onDisc
+		closed := c.closed
+		c.mu.Unlock()
+		if closed || disc == nil {
+			return
+		}
+		<-disc
+		if c.isClosed() {
+			return
+		}
+		for {
+			if c.isClosed() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			err := c.connectOnce(ctx)
+			cancel()
+			if err == nil {
+				backoff = c.minBackoff
+				break
+			}
+			sleep := backoff
+			if sleep > c.maxBackoff {
+				sleep = c.maxBackoff
+			}
+			deadline := time.Now().Add(sleep)
+			for time.Now().Before(deadline) {
+				if c.isClosed() {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			backoff *= 2
+			if backoff > c.maxBackoff {
+				backoff = c.maxBackoff
+			}
+		}
+	}
 }
 
 func defaultDial(ctx context.Context, addr string) (net.Conn, error) {
@@ -130,19 +256,62 @@ func defaultDial(ctx context.Context, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", addr)
 }
 
-func (c *Client) ID() string      { return c.id }
-func (c *Client) Room() string    { return c.room }
-func (c *Client) Addr() string    { return c.addr }
-func (c *Client) Role() Role      { return c.role }
-func (c *Client) Hello() Hello    { c.mu.Lock(); defer c.mu.Unlock(); return c.hello }
-func (c *Client) Name() string    { return "tcp:" + c.addr + "/" + c.room }
-func (c *Client) FrameLen() int   { c.mu.Lock(); defer c.mu.Unlock(); return c.hello.FrameLen }
-func (c *Client) MaxSlots() int   { return 1 }
+func (c *Client) tlsDial(ctx context.Context, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	cfg := c.tls
+	if cfg == nil {
+		cfg = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else {
+		cfg = cfg.Clone()
+		if cfg.MinVersion == 0 {
+			cfg.MinVersion = tls.VersionTLS12
+		}
+	}
+	if cfg.ServerName == "" {
+		host, _, err := net.SplitHostPort(addr)
+		if err == nil {
+			cfg.ServerName = host
+		}
+	}
+	return tls.DialWithDialer(d, "tcp", addr, cfg)
+}
+
+func (c *Client) ID() string   { return c.id }
+func (c *Client) Room() string { return c.room }
+func (c *Client) Addr() string { return c.addr }
+func (c *Client) Role() Role   { return c.role }
+func (c *Client) Hello() Hello {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hello
+}
+func (c *Client) Name() string                           { return "tcp:" + c.addr + "/" + c.room }
+func (c *Client) FrameLen() int                          { c.mu.Lock(); defer c.mu.Unlock(); return c.hello.FrameLen }
+func (c *Client) MaxSlots() int                          { return 1 }
 func (c *Client) RecommendedDwell() time.Duration        { return 20 * time.Millisecond }
 func (c *Client) RecommendedScanInterval() time.Duration { return 15 * time.Millisecond }
 
 func (c *Client) readLoop(conn net.Conn) {
-	defer close(c.readDone)
+	c.mu.Lock()
+	readDone := c.readDone
+	onDisc := c.onDisc
+	c.mu.Unlock()
+	defer func() {
+		if onDisc != nil {
+			select {
+			case <-onDisc:
+			default:
+				close(onDisc)
+			}
+		}
+		if readDone != nil {
+			select {
+			case <-readDone:
+			default:
+				close(readDone)
+			}
+		}
+	}()
 	br := bufio.NewReaderSize(conn, maxLineBytes)
 	for {
 		line, err := readLine(br)
@@ -173,8 +342,17 @@ func (c *Client) handleLine(line string) {
 				if h.You != "" {
 					c.id = h.You
 				}
+				ch := c.helloCh
 				c.mu.Unlock()
-				c.signalHello(nil)
+				if ch != nil {
+					select {
+					case ch <- nil:
+					default:
+					}
+				}
+				c.mu.Lock()
+				c.helloed = true
+				c.mu.Unlock()
 			}
 		}
 	case cmdErr:
@@ -319,14 +497,24 @@ func (c *Client) Close() error {
 	}
 	c.closed = true
 	conn := c.conn
+	readDone := c.readDone
+	onDisc := c.onDisc
 	c.mu.Unlock()
 	var err error
 	if conn != nil {
 		err = conn.Close()
 	}
-	select {
-	case <-c.readDone:
-	case <-time.After(time.Second):
+	if readDone != nil {
+		select {
+		case <-readDone:
+		case <-time.After(time.Second):
+		}
+	}
+	if onDisc != nil {
+		select {
+		case <-onDisc:
+		default:
+		}
 	}
 	return err
 }

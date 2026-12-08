@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,9 @@ type Config struct {
 	Redundancy   float64
 	Server       string
 	Room         string
+	JoinToken    string
+	TLS          bool
+	TLSInsecure  bool
 
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -104,6 +108,9 @@ Wi-Fi SSID (no association) or a self-hosted TCP board server. Ephemeral RAM-onl
   -d, --driver <backend>      auto | hostapd | nmcli | android | macos | windows | cmd | sim | tcp
       --server <host:port>    Board server address (implies --driver tcp)
       --room <name>           Board-server room name (default: lobby)
+      --join-token <token>    Server admission token (not the room encryption key)
+      --tls                   Use TLS when dialing the board server
+      --tls-insecure          Skip TLS certificate verification (lab/self-signed)
       --iface <wlan0>         Wi-Fi interface for hotspot SSID broadcast
       --scan-iface <wlan1>    Optional second Wi-Fi interface for simultaneous fast scan
       --channel <1..13>       Pinned 2.4GHz channel for ~80ms single-freq scan (default: 6)
@@ -150,7 +157,17 @@ func buildEngine(cfg *Config, extra engine.Options) (*engine.Engine, error) {
 		if room == "" {
 			room = "lobby"
 		}
-		cli, err := boardsrv.Dial(addr, room, "")
+		var tlsCfg *tls.Config
+		if cfg.TLS {
+			tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: cfg.TLSInsecure}
+		}
+		cli, err := boardsrv.DialOpts(context.Background(), boardsrv.DialOptions{
+			Addr:  addr,
+			Room:  room,
+			Role:  boardsrv.RoleWriter,
+			Token: cfg.JoinToken,
+			TLS:   tlsCfg,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -205,14 +222,21 @@ func buildEngine(cfg *Config, extra engine.Options) (*engine.Engine, error) {
 }
 
 // CmdServe runs a self-hosted board server with a web chat + board view.
-func CmdServe(listen string, frameLen, maxMembers int, out io.Writer) int {
+func CmdServe(listen string, frameLen, maxMembers int, joinToken, tlsCert, tlsKey string, out io.Writer) int {
 	s := boardsrv.New(boardsrv.Config{
-		Listen:     listen,
-		FrameLen:   frameLen,
-		MaxMembers: maxMembers,
+		Listen:      listen,
+		FrameLen:    frameLen,
+		MaxMembers:  maxMembers,
+		JoinToken:   joinToken,
+		TLSCertFile: tlsCert,
+		TLSKeyFile:  tlsKey,
 	})
-	fmt.Fprintf(out, "boardsrv listening (frame_len=%d max_members=%d). Open http://<addr>/ for chat and boards.\n",
-		frameLen, maxMembers)
+	scheme := "http"
+	if tlsCert != "" && tlsKey != "" {
+		scheme = "https"
+	}
+	fmt.Fprintf(out, "boardsrv listening (frame_len=%d max_members=%d). Open %s://<addr>/ for chat and boards.\n",
+		frameLen, maxMembers, scheme)
 	if err := s.ListenAndServe(); err != nil {
 		fmt.Fprintf(out, "boardsrv stopped: %v\n", err)
 		return 1

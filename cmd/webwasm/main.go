@@ -7,8 +7,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"sync"
 	"syscall/js"
 	"time"
@@ -53,6 +55,36 @@ func main() {
 		text := args[0].String()
 		go func() { _ = s.eng.SendText(context.Background(), text) }()
 		return nil
+	}))
+	api.Set("sendFile", js.FuncOf(func(this js.Value, args []js.Value) any {
+		mu.Lock()
+		s := sess
+		mu.Unlock()
+		prom, resolve, reject := newPromise()
+		if s == nil {
+			reject("not connected")
+			return prom
+		}
+		if len(args) < 2 {
+			reject("sendFile(name, uint8Array) required")
+			return prom
+		}
+		name := args[0].String()
+		u8 := args[1]
+		n := u8.Get("byteLength").Int()
+		if n <= 0 {
+			n = u8.Get("length").Int()
+		}
+		data := make([]byte, n)
+		js.CopyBytesToGo(data, u8)
+		go func() {
+			if err := s.eng.SendFileBytes(context.Background(), "", name, data); err != nil {
+				reject(err.Error())
+				return
+			}
+			resolve(js.Null())
+		}()
+		return prom
 	}))
 	api.Set("setKey", js.FuncOf(func(this js.Value, args []js.Value) any {
 		mu.Lock()
@@ -124,6 +156,14 @@ func main() {
 		mu.Unlock()
 		return nil
 	}))
+	api.Set("onFile", js.FuncOf(func(this js.Value, args []js.Value) any {
+		mu.Lock()
+		if sess != nil {
+			sess.onFile = args[0]
+		}
+		mu.Unlock()
+		return nil
+	}))
 	api.Set("onBoards", js.FuncOf(func(this js.Value, args []js.Value) any {
 		mu.Lock()
 		if sess != nil {
@@ -146,6 +186,7 @@ type session struct {
 	eng      *engine.Engine
 	onChat   js.Value
 	onEvent  js.Value
+	onFile   js.Value
 	onBoards js.Value
 	cancel   context.CancelFunc
 }
@@ -156,16 +197,20 @@ func startSession(opts js.Value) (*session, error) {
 	nick := jsString(opts.Get("nick"))
 	key := jsString(opts.Get("key"))
 	id := jsString(opts.Get("id"))
+	token := jsString(opts.Get("token"))
 	if url == "" || room == "" {
 		return nil, errors.New("url and room are required")
 	}
 	s := &session{}
 	cli, err := boardsrv.DialOpts(context.Background(), boardsrv.DialOptions{
-		Addr: url,
-		Room: room,
-		ID:   id,
-		Role: boardsrv.RoleWriter,
-		Dial: dialWS,
+		Addr:       url,
+		Room:       room,
+		ID:         id,
+		Role:       boardsrv.RoleWriter,
+		Token:      token,
+		Dial:       dialWS,
+		MinBackoff: 500 * time.Millisecond,
+		MaxBackoff: 15 * time.Second,
 	})
 	if err != nil {
 		return nil, err
@@ -191,6 +236,26 @@ func startSession(opts js.Value) (*session, error) {
 					"mine":   false,
 				}))
 			}
+		},
+		OnFile: func(rf engine.ReceivedFile) {
+			if !s.onFile.Truthy() {
+				return
+			}
+			raw, err := os.ReadFile(rf.SavedPath)
+			b64 := ""
+			if err == nil {
+				b64 = base64.StdEncoding.EncodeToString(raw)
+			}
+			s.onFile.Invoke(js.ValueOf(map[string]any{
+				"nick":      rf.Nick,
+				"peerId":    rf.SenderID.Hex(),
+				"name":      rf.FileName,
+				"size":      rf.Size,
+				"sha256":    rf.SHA256Hex,
+				"direct":    rf.Direct,
+				"dataB64":   b64,
+				"savedPath": rf.SavedPath,
+			}))
 		},
 		OnEvent: func(msg string) {
 			if s.onEvent.Truthy() {
@@ -232,6 +297,9 @@ func (s *session) close() {
 	}
 	if s.eng != nil {
 		s.eng.Stop()
+	}
+	if s.cli != nil {
+		_ = s.cli.Close()
 	}
 }
 

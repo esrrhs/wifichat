@@ -2,6 +2,7 @@ package boardsrv
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"log"
@@ -20,6 +21,16 @@ type Config struct {
 	FrameLen   int
 	MaxMembers int
 	Logger     func(string, ...any)
+	// JoinToken, when non-empty, must be presented as the optional fourth JOIN
+	// field. It is a server admission secret only — never a room encryption key.
+	JoinToken string
+	// TLSCertFile / TLSKeyFile enable TLS on the shared listen port. When set,
+	// TCP line clients, HTTP, and WebSocket all speak TLS first; after the
+	// handshake the same first-bytes multiplex (HTTP vs JOIN) still applies.
+	TLSCertFile string
+	TLSKeyFile  string
+	// TLSConfig, if set, overrides TLSCertFile/TLSKeyFile (useful in tests).
+	TLSConfig *tls.Config
 }
 
 // Server is a self-hosted board broker: rooms, a member cap, a fixed frame
@@ -101,6 +112,8 @@ func ValidateConfig(cfg Config) error {
 
 // Listen binds the listen address. HTTP (web UI + WebSocket) and the line
 // protocol share this port: the first bytes of each connection decide.
+// When TLS is configured, the listener wraps every accepted connection in TLS
+// before that multiplex runs.
 func (s *Server) Listen() error {
 	if err := ValidateConfig(s.cfg); err != nil {
 		return err
@@ -109,8 +122,45 @@ func (s *Server) Listen() error {
 	if err != nil {
 		return fmt.Errorf("boardsrv: listen %s: %w", s.cfg.Listen, err)
 	}
+	tlsCfg, err := s.tlsConfig()
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
 	s.ln = ln
 	return nil
+}
+
+func (s *Server) tlsConfig() (*tls.Config, error) {
+	if s.cfg.TLSConfig != nil {
+		cfg := s.cfg.TLSConfig.Clone()
+		if cfg.MinVersion == 0 {
+			cfg.MinVersion = tls.VersionTLS12
+		}
+		return cfg, nil
+	}
+	if s.cfg.TLSCertFile == "" && s.cfg.TLSKeyFile == "" {
+		return nil, nil
+	}
+	if s.cfg.TLSCertFile == "" || s.cfg.TLSKeyFile == "" {
+		return nil, fmt.Errorf("boardsrv: both -tls-cert and -tls-key are required for TLS")
+	}
+	cert, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("boardsrv: load TLS cert: %w", err)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
+// TLSEnabled reports whether the server wraps connections in TLS.
+func (s *Server) TLSEnabled() bool {
+	return s.cfg.TLSConfig != nil || (s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "")
 }
 
 // Addr is the actual bound address (useful when Listen is ":0").
@@ -145,7 +195,16 @@ func (s *Server) ListenAndServe() error {
 	if err := s.Listen(); err != nil {
 		return err
 	}
-	s.logf("boardsrv listening on %s (frame_len=%d max_members=%d)", s.Addr(), s.cfg.FrameLen, s.cfg.MaxMembers)
+	tlsTag := "plain"
+	if s.TLSEnabled() {
+		tlsTag = "tls"
+	}
+	tokTag := "open-join"
+	if s.cfg.JoinToken != "" {
+		tokTag = "token-required"
+	}
+	s.logf("boardsrv listening on %s (%s, %s, frame_len=%d max_members=%d)",
+		s.Addr(), tlsTag, tokTag, s.cfg.FrameLen, s.cfg.MaxMembers)
 	return s.Serve()
 }
 
@@ -238,7 +297,7 @@ func readLine(br *bufio.Reader) (string, error) {
 
 func fatalJoin(err error) bool {
 	msg := err.Error()
-	return msg == "FULL" || strings.HasPrefix(msg, "BADJOIN") || msg == "BADJOIN"
+	return msg == "FULL" || msg == "BADTOKEN" || strings.HasPrefix(msg, "BADJOIN") || msg == "BADJOIN"
 }
 
 func (s *Server) dispatch(p *conn, line string) error {
@@ -255,9 +314,12 @@ func (s *Server) dispatch(p *conn, line string) error {
 }
 
 func (s *Server) join(p *conn, rest string) error {
-	roomName, id, role, err := parseJoin(rest)
+	roomName, id, role, token, err := parseJoin(rest)
 	if err != nil {
 		return fmt.Errorf("BADJOIN")
+	}
+	if s.cfg.JoinToken != "" && token != s.cfg.JoinToken {
+		return fmt.Errorf("BADTOKEN")
 	}
 	s.mu.Lock()
 	r := s.rooms[roomName]

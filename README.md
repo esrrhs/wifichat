@@ -179,7 +179,7 @@ The official server is a dumb board relay: it does not decrypt chat and does not
 Both the web UI and the Android app are **encrypted by default**, with no unencrypted public channel:
 
 * **Web:** on first load it generates a 128-bit random room key, stores it per room in the browser, and places it in the URL fragment (`#key=...`) so the server never receives it. Click **Copy invite** to share that link.
-* **Android:** the Go mobile bridge (`mobile.Session`) sets `RequirePassphrase` and generates a 128-bit random room key via `crypto/rand` when none is saved; the key is persisted in the app's private DataStore. The **Room** tab shows the key fingerprint, **Copy invite** shares the key, **New key** rotates it, and pasting another key joins that room. There is no Public tab and `SetKey("")` cannot switch back to the fixed public "open nearby" key.
+* **Android:** the Go mobile bridge (`mobile.Session`) sets `RequirePassphrase` and generates a 128-bit random room key via `crypto/rand` when none is saved; the key is persisted in the app's private DataStore. The **Room** tab shows the key fingerprint, **Copy invite** shares a `wifichat://join…#key=…` link (TCP invites also carry server/room), **New key** rotates it, and pasting a link or bare key joins that room. There is no Public tab and `SetKey("")` cannot switch back to the fixed public "open nearby" key.
 * **CLI:** supply `-k <passphrase>`; an empty key still selects the legacy open channel for lab/benchmark use only.
 
 Peers must use the **same key** (web invite link / Android Room key / CLI `-k`). The server only ever relays ciphertext; it never holds the room key.
@@ -189,17 +189,24 @@ Peers must use the **same key** (web invite link / Android Room key / CLI `-k`).
 make boardsrv
 ./bin/boardsrv -listen :7480 -frame-len 32 -max-members 16
 
+# Optional TLS (shared port: TLS first, then HTTP vs JOIN multiplex) and JOIN token
+./bin/boardsrv -listen :7480 -tls-cert cert.pem -tls-key key.pem -join-token admit-me
+
 # Or:
-./bin/wifichat serve --listen :7480 --frame-len 32 --max-members 16
+./bin/wifichat serve --listen :7480 --frame-len 32 --max-members 16 \
+  --join-token admit-me --tls-cert cert.pem --tls-key key.pem
 ```
 
 Then:
 
-* Open `http://<host>:7480/` (or `http://<host>:7480/r/lobby`) in a browser. Chat and the live board grid are shown side by side. A random room key is generated automatically and appears in the URL fragment; click **Copy invite** to let others join the same encrypted room.
-* CLI: `./bin/wifichat -d tcp --server 127.0.0.1:7480 --room lobby -k "my-room-secret"`
-* Android: Settings → **Communication** → **TCP server**, enter `host:port` and the server room name, then restart the link. The app also has a **Boards** tab that lists every current board and refreshes about once a second.
+* Open `http://<host>:7480/` (or `https://` when TLS is enabled, or `/r/lobby`) in a browser. Chat and the live board grid are side by side; use **Attach** to send a file (same encrypted engine as text). A random room key is generated automatically and appears in the URL fragment; click **Copy invite** to let others join the same encrypted room. If the server was started with `-join-token`, put that admission token in Settings (it is not the room key).
+* CLI: `./bin/wifichat -d tcp --server 127.0.0.1:7480 --room lobby -k "my-room-secret"`  
+  With TLS/token: add `--tls --tls-insecure --join-token admit-me`.
+* Android: Settings → **Communication** → **TCP server**, enter `host:port`, room, optional JOIN token / TLS, then restart the link. **Copy invite** builds a `wifichat://join?…#key=…` link; opening or pasting it joins the encrypted room (bare keys still work). The **Boards** tab lists every current board and refreshes about once a second.
 
-The line protocol is documented in `pkg/boardsrv`: `JOIN <room> <id> writer|viewer`, then `SET <base64>` to overwrite your board; the server pushes `BOARD` / `GONE` / `INFO`. TCP and WebSocket share the same port (HTTP is detected from the first bytes).
+TCP / TLS clients automatically re-JOIN with bounded exponential backoff after a drop and republish their last board frame.
+
+The line protocol is documented in `pkg/boardsrv`: `JOIN <room> <id> writer|viewer [token]`, then `SET <base64>` to overwrite your board; the server pushes `BOARD` / `GONE` / `INFO`. TCP and WebSocket share the same port (after optional TLS, HTTP is detected from the first bytes). The optional JOIN token is a server admission secret only — room encryption keys never leave the clients.
 
 Developers can plug in any other single-writer broadcast-read medium by implementing `pkg/board.Board` (Wi-Fi drivers and the TCP client both do). Hardware or a shared folder can sit behind the same interface; the engine never talks to TCP or Wi-Fi directly.
 

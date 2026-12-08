@@ -50,3 +50,6 @@ button.secondary{background:#2a3442;color:var(--ink)}
   .log{height:18rem}
   .boards{max-height:20rem}
 }
+
+.log a.file{color:var(--acc);text-decoration:underline}
+#btn-file{flex:0 0 auto}

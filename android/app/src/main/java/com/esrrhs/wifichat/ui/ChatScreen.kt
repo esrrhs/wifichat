@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -50,7 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -263,7 +264,8 @@ fun ChatScreen(
                     onCopyInvite = {
                         if (link.roomKey.isNotBlank()) {
                             val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("WiFiChat room key", link.roomKey))
+                            val invite = vm.buildInviteLink()
+                            cm.setPrimaryClip(ClipData.newPlainText("WiFiChat invite", invite))
                             Toast.makeText(
                                 appContext,
                                 appContext.getString(R.string.toast_invite_copied),
@@ -366,6 +368,9 @@ fun ChatScreen(
             transport = prefs.transport,
             tcpServer = prefs.tcpServer,
             tcpRoom = prefs.tcpRoom,
+            tcpToken = prefs.tcpToken,
+            tcpTLS = prefs.tcpTLS,
+            tcpTLSInsecure = prefs.tcpTLSInsecure,
             privilege = privilege,
             canTransmit = link.canTransmit,
             mocked = link.mocked,
@@ -379,6 +384,9 @@ fun ChatScreen(
             onTransport = { tr -> vm.savePrefs { p -> p.copy(transport = tr) } },
             onTcpServer = { addr -> vm.savePrefs { p -> p.copy(tcpServer = addr) } },
             onTcpRoom = { room -> vm.savePrefs { p -> p.copy(tcpRoom = room) } },
+            onTcpToken = { tok -> vm.savePrefs { p -> p.copy(tcpToken = tok) } },
+            onTcpTLS = { on -> vm.savePrefs { p -> p.copy(tcpTLS = on) } },
+            onTcpTLSInsecure = { on -> vm.savePrefs { p -> p.copy(tcpTLSInsecure = on) } },
             onActivateAdb = {
                 showSettings = false
                 showAdbActivate = true
@@ -1215,6 +1223,9 @@ private fun SettingsSheet(
     transport: String,
     tcpServer: String,
     tcpRoom: String,
+    tcpToken: String,
+    tcpTLS: Boolean,
+    tcpTLSInsecure: Boolean,
     privilege: PrivilegeShell.Backend,
     canTransmit: Boolean,
     mocked: Boolean = false,
@@ -1228,6 +1239,9 @@ private fun SettingsSheet(
     onTransport: (String) -> Unit,
     onTcpServer: (String) -> Unit,
     onTcpRoom: (String) -> Unit,
+    onTcpToken: (String) -> Unit,
+    onTcpTLS: (Boolean) -> Unit,
+    onTcpTLSInsecure: (Boolean) -> Unit,
     onActivateAdb: () -> Unit,
     onRequestShizuku: () -> Unit,
 ) {
@@ -1236,6 +1250,9 @@ private fun SettingsSheet(
     var pref by remember(prefix) { mutableStateOf(prefix) }
     var server by remember(tcpServer) { mutableStateOf(tcpServer) }
     var room by remember(tcpRoom) { mutableStateOf(tcpRoom) }
+    var token by remember(tcpToken) { mutableStateOf(tcpToken) }
+    var tls by remember(tcpTLS) { mutableStateOf(tcpTLS) }
+    var tlsInsecure by remember(tcpTLSInsecure) { mutableStateOf(tcpTLSInsecure) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -1297,6 +1314,24 @@ private fun SettingsSheet(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text(stringResource(R.string.settings_tcp_token)) },
+                    placeholder = { Text(stringResource(R.string.settings_tcp_token_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = tls, onCheckedChange = { tls = it })
+                    Text(stringResource(R.string.settings_tcp_tls))
+                }
+                if (tls) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = tlsInsecure, onCheckedChange = { tlsInsecure = it })
+                        Text(stringResource(R.string.settings_tcp_tls_insecure))
+                    }
+                }
                 Text(stringResource(R.string.settings_tcp_hint), style = MaterialTheme.typography.bodySmall)
             }
 
@@ -1384,6 +1419,9 @@ private fun SettingsSheet(
                     onPrefix(pref.trim())
                     onTcpServer(server.trim())
                     onTcpRoom(room.trim().ifBlank { "lobby" })
+                    onTcpToken(token.trim())
+                    onTcpTLS(tls)
+                    onTcpTLSInsecure(tlsInsecure)
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),

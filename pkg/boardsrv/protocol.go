@@ -4,13 +4,16 @@
 //
 // Line protocol (one UTF-8 command per LF-terminated line):
 //
-//	JOIN <room> <clientID> writer|viewer
+//	JOIN <room> <clientID> writer|viewer [token]
 //	OK frame_len=<n> max_members=<m> members=<k> you=<id> room=<room>
 //	SET <base64>            (writer; empty payload clears the board)
 //	BOARD <id> <rev> <base64>
 //	GONE <id>
 //	INFO members=<k> max_members=<m>
-//	ERR FULL|BADFRAME|BADJOIN|NOTWRITER|UNKNOWN|...
+//	ERR FULL|BADFRAME|BADJOIN|BADTOKEN|NOTWRITER|UNKNOWN|...
+//
+// The optional JOIN token is a server admission secret (not the room
+// encryption key). Room keys stay client-side only.
 //
 // A writer occupies one room slot (max_members). A viewer is a read-only
 // observer (the board-display page) and does not count toward the cap.
@@ -35,9 +38,10 @@ const (
 	MinFrameLen       = 14
 	MaxFrameLen       = 4096
 
-	maxIDLen     = 64
-	maxRoomLen   = 64
-	maxLineBytes = 16 * 1024
+	maxIDLen        = 64
+	maxRoomLen      = 64
+	maxJoinTokenLen = 128
+	maxLineBytes    = 16 * 1024
 )
 
 const (
@@ -60,11 +64,11 @@ const (
 
 // Hello is the server handshake returned after a successful JOIN.
 type Hello struct {
-	FrameLen    int
-	MaxMembers  int
-	Members     int
-	You         string
-	Room        string
+	FrameLen   int
+	MaxMembers int
+	Members    int
+	You        string
+	Room       string
 }
 
 func encodePayload(b []byte) string {
@@ -89,11 +93,15 @@ func decodePayload(s string, max int) ([]byte, error) {
 	return raw, nil
 }
 
-func formatJoin(room, id string, role Role) string {
+func formatJoin(room, id string, role Role, token string) string {
 	if role == "" {
 		role = RoleWriter
 	}
-	return cmdJoin + " " + room + " " + id + " " + string(role)
+	line := cmdJoin + " " + room + " " + id + " " + string(role)
+	if token != "" {
+		line += " " + token
+	}
+	return line
 }
 
 func formatOK(h Hello) string {
@@ -129,30 +137,56 @@ func formatErr(code string) string {
 	return cmdErr + " " + code
 }
 
-func parseJoin(rest string) (room, id string, role Role, err error) {
+func parseJoin(rest string) (room, id string, role Role, token string, err error) {
 	fields := strings.Fields(rest)
-	if len(fields) < 2 || len(fields) > 3 {
-		return "", "", "", fmt.Errorf("JOIN needs <room> <clientID> [writer|viewer]")
+	if len(fields) < 2 || len(fields) > 4 {
+		return "", "", "", "", fmt.Errorf("JOIN needs <room> <clientID> [writer|viewer] [token]")
 	}
 	room, id = fields[0], fields[1]
 	role = RoleWriter
-	if len(fields) == 3 {
+	if len(fields) >= 3 {
 		switch Role(strings.ToLower(fields[2])) {
 		case RoleWriter:
 			role = RoleWriter
 		case RoleViewer:
 			role = RoleViewer
 		default:
-			return "", "", "", fmt.Errorf("JOIN role must be writer or viewer")
+			// Backward-compatible: third field may be a token when role is omitted.
+			if len(fields) == 3 {
+				token = fields[2]
+			} else {
+				return "", "", "", "", fmt.Errorf("JOIN role must be writer or viewer")
+			}
 		}
 	}
+	if len(fields) == 4 {
+		token = fields[3]
+	}
 	if err := validateToken("room", room, maxRoomLen); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if err := validateToken("clientID", id, maxIDLen); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
-	return room, id, role, nil
+	if token != "" {
+		if err := validateJoinToken(token); err != nil {
+			return "", "", "", "", err
+		}
+	}
+	return room, id, role, token, nil
+}
+
+func validateJoinToken(s string) error {
+	if len(s) > maxJoinTokenLen {
+		return fmt.Errorf("join token too long")
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.' || r == ':' || r == '+' || r == '/' || r == '=' {
+			continue
+		}
+		return fmt.Errorf("invalid join token")
+	}
+	return nil
 }
 
 func parseOK(rest string) (Hello, error) {

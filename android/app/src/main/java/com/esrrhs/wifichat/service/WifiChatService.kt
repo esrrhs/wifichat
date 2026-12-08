@@ -118,6 +118,8 @@ class WifiChatService : Service() {
         val transport: String = "wifi",
         val tcpServer: String = "",
         val tcpRoom: String = "",
+        val tcpToken: String = "",
+        val tcpTLS: Boolean = false,
         val boards: List<BoardRow> = emptyList(),
         val transferDirection: String = "",
         val transferLabel: String = "",
@@ -302,6 +304,9 @@ class WifiChatService : Service() {
                 val transport = intent.getStringExtra(EXTRA_TRANSPORT).orEmpty().ifBlank { "wifi" }
                 val tcpServer = intent.getStringExtra(EXTRA_TCP_SERVER).orEmpty()
                 val tcpRoom = intent.getStringExtra(EXTRA_TCP_ROOM).orEmpty().ifBlank { "lobby" }
+                val tcpToken = intent.getStringExtra(EXTRA_TCP_TOKEN).orEmpty()
+                val tcpTLS = intent.getBooleanExtra(EXTRA_TCP_TLS, false)
+                val tcpTLSInsecure = intent.getBooleanExtra(EXTRA_TCP_TLS_INSECURE, true)
                 if (intent.getBooleanExtra(EXTRA_MOCK, MockAir.enabled)) {
                     MockAir.enable(
                         brokerAddr = intent.getStringExtra(EXTRA_MOCK_BROKER) ?: MockAir.broker,
@@ -311,7 +316,7 @@ class WifiChatService : Service() {
                 }
                 startJob?.cancel()
                 startJob = scope.launch {
-                    startLink(nick, key, stealth, rxOnly, prefix, transport, tcpServer, tcpRoom)
+                    startLink(nick, key, stealth, rxOnly, prefix, transport, tcpServer, tcpRoom, tcpToken, tcpTLS, tcpTLSInsecure)
                 }
             }
             ACTION_SEND, ACTION_MOCK_SEND -> {
@@ -351,6 +356,9 @@ class WifiChatService : Service() {
         transport: String = "wifi",
         tcpServer: String = "",
         tcpRoom: String = "lobby",
+        tcpToken: String = "",
+        tcpTLS: Boolean = false,
+        tcpTLSInsecure: Boolean = true,
     ) {
         stopLink()
         try {
@@ -380,6 +388,9 @@ class WifiChatService : Service() {
                     useTcp -> TcpLinkHost(
                         addr = tcpServer.ifBlank { "127.0.0.1:7480" },
                         room = tcpRoom.ifBlank { "lobby" },
+                        joinToken = tcpToken,
+                        useTLS = tcpTLS,
+                        tlsInsecure = tcpTLSInsecure,
                     )
                     aware -> WifiAwareHost(this@WifiChatService)
                     else -> AndroidWifiHost(this@WifiChatService)
@@ -508,6 +519,8 @@ class WifiChatService : Service() {
                 transport = if (useTcp) "tcp" else "wifi",
                 tcpServer = if (useTcp) tcpServer else "",
                 tcpRoom = if (useTcp) tcpRoom else "",
+                tcpToken = if (useTcp) tcpToken else "",
+                tcpTLS = useTcp && tcpTLS,
             )
             withContext(Dispatchers.Default) {
                 refreshStatus()
@@ -1047,6 +1060,9 @@ class WifiChatService : Service() {
         const val EXTRA_TRANSPORT = "transport"
         const val EXTRA_TCP_SERVER = "tcp_server"
         const val EXTRA_TCP_ROOM = "tcp_room"
+        const val EXTRA_TCP_TOKEN = "tcp_token"
+        const val EXTRA_TCP_TLS = "tcp_tls"
+        const val EXTRA_TCP_TLS_INSECURE = "tcp_tls_insecure"
         const val EXTRA_TEXT = "text"
         const val EXTRA_FILE = "file"
         const val EXTRA_PEER = "peer"
@@ -1069,6 +1085,9 @@ class WifiChatService : Service() {
             transport: String = "wifi",
             tcpServer: String = "",
             tcpRoom: String = "lobby",
+            tcpToken: String = "",
+            tcpTLS: Boolean = false,
+            tcpTLSInsecure: Boolean = true,
         ): Boolean {
             val i = Intent(context, WifiChatService::class.java).apply {
                 action = ACTION_START
@@ -1080,6 +1099,9 @@ class WifiChatService : Service() {
                 putExtra(EXTRA_TRANSPORT, transport)
                 putExtra(EXTRA_TCP_SERVER, tcpServer)
                 putExtra(EXTRA_TCP_ROOM, tcpRoom)
+                putExtra(EXTRA_TCP_TOKEN, tcpToken)
+                putExtra(EXTRA_TCP_TLS, tcpTLS)
+                putExtra(EXTRA_TCP_TLS_INSECURE, tcpTLSInsecure)
                 if (mock) {
                     putExtra(EXTRA_MOCK, true)
                     putExtra(EXTRA_MOCK_BROKER, mockBroker)

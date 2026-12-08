@@ -34,9 +34,9 @@
     <string name="encryption_pending">Waiting for encrypted room key…</string>
     <string name="btn_copy_invite">Copy invite</string>
     <string name="btn_new_key">New key</string>
-    <string name="toast_invite_copied">Encrypted room key copied — share it to invite others</string>
-    <string name="invite_hint">Only people with this 128-bit key can read the room. Paste a friend\'s key above to join theirs.</string>
-    <string name="room_key_placeholder">Paste an invite key to join another encrypted room</string>
+    <string name="toast_invite_copied">Invite link copied — share it to join this encrypted room</string>
+    <string name="invite_hint">Copy invite shares a link with the room key in the fragment. Pasting a bare key still works.</string>
+    <string name="room_key_placeholder">Paste an invite link or room key</string>
     <string name="room_join">Join</string>
     <string name="dm_header_peer">E2EE DM · %1$s (%2$s)</string>
     <string name="dm_switch">Switch</string>
@@ -162,4 +162,8 @@
     <string name="pair_err_no_port">Pairing service not found — keep the “Pair device with pairing code” dialog open</string>
     <string name="pair_ok_pending">Paired, but shell connect pending — keep Wireless debugging ON</string>
     <string name="pair_ok_ready">Paired and shell ready</string>
+    <string name="settings_tcp_token">Server JOIN token</string>
+    <string name="settings_tcp_token_hint">Optional admission token (not the room key)</string>
+    <string name="settings_tcp_tls">Use TLS</string>
+    <string name="settings_tcp_tls_insecure">Allow self-signed TLS (lab)</string>
 </resources>

@@ -1,7 +1,7 @@
 
 (() => {
   const $ = (id) => document.getElementById(id);
-  const roomInput = $("room"), nickInput = $("nick"), keyInput = $("key");
+  const roomInput = $("room"), nickInput = $("nick"), keyInput = $("key"), tokenInput = $("token");
   const statusEl = $("status"), logEl = $("log"), boardsEl = $("boards"), metaEl = $("meta"), connEl = $("conn");
   const joinPanel = $("join-panel"), barEl = $("bar"), workspaceEl = $("workspace"), composerEl = $("composer");
   const loadingPanel = $("loading-panel"), loadingStage = $("loading-stage"), loadingDetail = $("loading-detail");
@@ -19,7 +19,7 @@
   let goApi = null;
   let boards = new Map();
   let frameLen = 0, members = 0, maxMembers = 0, selfId = "";
-  let current = { room: "lobby", nick: "", key: "", id: "" };
+  let current = { room: "lobby", nick: "", key: "", id: "", token: "" };
   let connTimer = null;
 
   function randomID(prefix) {
@@ -35,6 +35,10 @@
   }
   function keyFromURL() {
     return fragParams.get("key") || params.get("key") || "";
+  }
+  function tokenFromURL() {
+    // Admission token may travel in the query (server-side secret), never as the room key.
+    return params.get("token") || fragParams.get("token") || "";
   }
   function loadStoredKey(room) {
     try { return JSON.parse(localStorage.getItem(KEY_STORE) || "{}")[room] || ""; } catch { return ""; }
@@ -111,6 +115,7 @@
     roomInput.value = current.room;
     nickInput.value = current.nick;
     keyInput.value = current.key;
+    if (tokenInput) tokenInput.value = current.token || "";
     joinPanel.classList.remove("hidden");
   }
   function updateConn() {
@@ -130,11 +135,11 @@
     return proto + "//" + location.host + "/ws";
   }
 
-  function connectViewer(room, id) {
+  function connectViewer(room, id, token) {
     return new Promise((resolve, reject) => {
       const sock = new WebSocket(wsURL());
       sock.addEventListener("open", () => {
-        sock.send("JOIN " + room + " " + id + " viewer\n");
+        sock.send("JOIN " + room + " " + id + " viewer" + (token ? (" " + token) : "") + "\n");
       });
       sock.addEventListener("error", () => reject(new Error("websocket error")));
       const onMsg = (ev) => {
@@ -232,6 +237,24 @@
     logEl.appendChild(div);
     logEl.scrollTop = logEl.scrollHeight;
   }
+  function appendFileLog(nick, name, dataB64, size, mine) {
+    const div = document.createElement("div");
+    div.className = mine ? "me" : "peer";
+    const who = document.createTextNode((nick || "anon") + ": ");
+    div.appendChild(who);
+    if (dataB64) {
+      const a = document.createElement("a");
+      a.className = "file";
+      a.textContent = (name || "file") + " (" + fmtBytes(size || 0) + ")";
+      a.href = "data:application/octet-stream;base64," + dataB64;
+      a.download = name || "file.bin";
+      div.appendChild(a);
+    } else {
+      div.appendChild(document.createTextNode((name || "file") + " (" + fmtBytes(size || 0) + ")"));
+    }
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
   function fail(err) {
     const msg = String(err && err.message || err);
     showLoadingError(msg);
@@ -304,12 +327,18 @@
         nick: opts.nick,
         key: opts.key,
         id: opts.id,
+        token: opts.token || "",
       });
       goApi = api;
       current = opts;
       mode = "chat";
       api.onChat((ev) => appendLog(ev.nick || ev.peerId, ev.text, ev.mine));
       api.onEvent((msg) => appendLog("", msg, false, true));
+      if (api.onFile) {
+        api.onFile((ev) => {
+          appendFileLog(ev.nick || ev.peerId, ev.name, ev.dataB64, ev.size, false);
+        });
+      }
       api.onBoards((list) => {
         // boardsrv snapshot already carries our own board; skip the engine's
         // per-slot self:* mirror to avoid showing the same board twice.
@@ -336,8 +365,9 @@
   async function connectView(room, id) {
     setStatus("Connecting…");
     try {
-      ws = await connectViewer(room, id);
-      current = { room, nick: "viewer-" + id.slice(-6), key: "", id };
+      const token = (tokenInput && tokenInput.value || tokenFromURL() || "").trim();
+      ws = await connectViewer(room, id, token);
+      current = { room, nick: "viewer-" + id.slice(-6), key: "", id, token };
       mode = "view";
       goApi = null;
       showMain("view");
@@ -349,7 +379,7 @@
   $("btn-settings").addEventListener("click", () => openSettings());
   retryButton.addEventListener("click", () => location.reload());
   $("btn-invite").addEventListener("click", async () => {
-    const link = location.href;
+    const link = inviteURL(current.key || keyInput.value || keyFromURL());
     try {
       await navigator.clipboard.writeText(link);
       flashConn("Invite link copied — share it to join this encrypted room");
@@ -364,9 +394,10 @@
     const nick = (nickInput.value.trim() || randomNick(id));
     let key = keyInput.value;
     if (!key) { key = randomKey(); keyInput.value = key; }
+    const token = (tokenInput && tokenInput.value || "").trim();
     storeKey(room, key);
     history.replaceState(null, "", inviteURL(key));
-    connectChat({ room, nick, key, id });
+    connectChat({ room, nick, key, id, token });
   });
   $("btn-view").addEventListener("click", () => {
     const room = (roomInput.value || "lobby").trim();
@@ -381,6 +412,31 @@
     goApi.send(text);
     appendLog(current.nick || "you", text, true);
     $("draft").value = "";
+  });
+  const fileInput = $("file");
+  $("btn-file").addEventListener("click", () => {
+    if (!goApi || !goApi.sendFile) { setStatus("File send unavailable"); return; }
+    fileInput.click();
+  });
+  fileInput.addEventListener("change", async () => {
+    const f = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!f || !goApi || !goApi.sendFile) return;
+    try {
+      setStatus("Sending " + f.name + "…");
+      const buf = new Uint8Array(await f.arrayBuffer());
+      await goApi.sendFile(f.name, buf);
+      if (buf.length <= 256 * 1024) {
+        let bin = "";
+        for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+        appendFileLog(current.nick || "you", f.name, btoa(bin), buf.length, true);
+      } else {
+        appendLog(current.nick || "you", "[file] " + f.name + " (" + fmtBytes(buf.length) + ")", true);
+      }
+      setStatus("");
+    } catch (err) {
+      setStatus("File send failed: " + (err && err.message || err));
+    }
   });
 
   function disconnect() {
@@ -407,11 +463,13 @@
     const id = randomID("web");
     const nick = (params.get("nick") || randomNick(id)).trim() || randomNick(id);
     let key = keyFromURL() || loadStoredKey(room) || randomKey();
+    const token = tokenFromURL();
     storeKey(room, key);
     history.replaceState(null, "", inviteURL(key));
     roomInput.value = room;
     nickInput.value = nick;
     keyInput.value = key;
-    connectChat({ room, nick, key, id });
+    if (tokenInput) tokenInput.value = token;
+    connectChat({ room, nick, key, id, token });
   })();
 })();

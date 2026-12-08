@@ -20,6 +20,9 @@ data class ChatPrefs(
     val transport: String = TRANSPORT_WIFI,
     val tcpServer: String = "",
     val tcpRoom: String = "lobby",
+    val tcpToken: String = "",
+    val tcpTLS: Boolean = false,
+    val tcpTLSInsecure: Boolean = true,
 ) {
     companion object {
         const val LANG_SYSTEM = "system"
@@ -40,6 +43,9 @@ class UserPrefs(private val context: Context) {
     private val transportKey = stringPreferencesKey("transport")
     private val tcpServerKey = stringPreferencesKey("tcp_server")
     private val tcpRoomKey = stringPreferencesKey("tcp_room")
+    private val tcpTokenKey = stringPreferencesKey("tcp_token")
+    private val tcpTLSKey = booleanPreferencesKey("tcp_tls")
+    private val tcpTLSInsecureKey = booleanPreferencesKey("tcp_tls_insecure")
 
     val flow: Flow<ChatPrefs> = context.dataStore.data.map { p ->
         ChatPrefs(
@@ -52,6 +58,9 @@ class UserPrefs(private val context: Context) {
             transport = p[transportKey] ?: ChatPrefs.TRANSPORT_WIFI,
             tcpServer = p[tcpServerKey].orEmpty(),
             tcpRoom = p[tcpRoomKey] ?: "lobby",
+            tcpToken = p[tcpTokenKey].orEmpty(),
+            tcpTLS = p[tcpTLSKey] ?: false,
+            tcpTLSInsecure = p[tcpTLSInsecureKey] ?: true,
         )
     }
 
@@ -67,6 +76,9 @@ class UserPrefs(private val context: Context) {
                 transport = prefs[transportKey] ?: ChatPrefs.TRANSPORT_WIFI,
                 tcpServer = prefs[tcpServerKey].orEmpty(),
                 tcpRoom = prefs[tcpRoomKey] ?: "lobby",
+                tcpToken = prefs[tcpTokenKey].orEmpty(),
+                tcpTLS = prefs[tcpTLSKey] ?: false,
+                tcpTLSInsecure = prefs[tcpTLSInsecureKey] ?: true,
             )
             val next = transform(cur)
             prefs[nickKey] = next.nick
@@ -78,6 +90,9 @@ class UserPrefs(private val context: Context) {
             prefs[transportKey] = next.transport
             prefs[tcpServerKey] = next.tcpServer
             prefs[tcpRoomKey] = next.tcpRoom
+            prefs[tcpTokenKey] = next.tcpToken
+            prefs[tcpTLSKey] = next.tcpTLS
+            prefs[tcpTLSInsecureKey] = next.tcpTLSInsecure
         }
     }
 }

@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -19,22 +20,35 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 /**
  * [LinkHost] that publishes and scans frames on a self-hosted boardsrv
- * TCP server. The handshake announces the server's frame length. This is
+ * TCP (or TLS) server. The handshake announces the server's frame length. This is
  * a writer connection and therefore occupies one room slot; the board
  * display tab only reads the snapshot and does not open a second connection.
+ *
+ * After the first successful JOIN, dropped connections are re-joined with
+ * exponential backoff (capped) and the last frame is republished.
  */
 class TcpLinkHost(
     addr: String,
     room: String,
     peerId: String = newPeerId(),
+    private val joinToken: String = "",
+    private val useTLS: Boolean = false,
+    private val tlsInsecure: Boolean = true,
 ) : LinkHost {
     companion object {
         private const val TAG = "TcpLinkHost"
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val INBOX_CAP = 128
+        private const val MIN_BACKOFF_MS = 500L
+        private const val MAX_BACKOFF_MS = 15_000L
 
         fun newPeerId(): String {
             val b = ByteArray(6)
@@ -139,7 +153,7 @@ class TcpLinkHost(
     })
 
     override fun rotateMAC() {
-        // Board identity stays stable for the life of the TCP connection.
+        // Board identity stays stable for the life of the TCP session.
     }
 
     override fun close() {
@@ -151,16 +165,21 @@ class TcpLinkHost(
 
     private fun runLoop() {
         val (host, port) = parseAddr(addr)
+        var backoff = MIN_BACKOFF_MS
         while (!closed.get()) {
             try {
-                val sock = Socket()
-                sock.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                val sock = openSocket(host, port)
                 sock.tcpNoDelay = true
                 socketRef.set(sock)
                 val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), StandardCharsets.US_ASCII))
                 writerRef.set(writer)
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII))
-                send("JOIN $room $peerId writer")
+                val join = buildString {
+                    append("JOIN $room $peerId writer")
+                    if (joinToken.isNotBlank()) append(" $joinToken")
+                }
+                send(join)
+                backoff = MIN_BACKOFF_MS
                 while (!closed.get()) {
                     val line = reader.readLine() ?: break
                     handleLine(line)
@@ -179,11 +198,44 @@ class TcpLinkHost(
                 writerRef.set(null)
             }
             if (!closed.get() && helloed.count == 0L) {
-                try { Thread.sleep(500) } catch (_: InterruptedException) { return }
+                try {
+                    Thread.sleep(backoff)
+                } catch (_: InterruptedException) {
+                    return
+                }
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
             } else {
                 return
             }
         }
+    }
+
+    private fun openSocket(host: String, port: Int): Socket {
+        if (!useTLS) {
+            val sock = Socket()
+            sock.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            return sock
+        }
+        val factory: SSLSocketFactory = if (tlsInsecure) {
+            insecureSSLContext().socketFactory
+        } else {
+            SSLSocketFactory.getDefault() as SSLSocketFactory
+        }
+        val sock = factory.createSocket() as SSLSocket
+        sock.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+        sock.startHandshake()
+        return sock
+    }
+
+    private fun insecureSSLContext(): SSLContext {
+        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        })
+        val ctx = SSLContext.getInstance("TLS")
+        ctx.init(null, trustAll, SecureRandom())
+        return ctx
     }
 
     private fun handleLine(line: String) {
@@ -195,14 +247,17 @@ class TcpLinkHost(
         when (cmd) {
             "OK" -> {
                 val kv = parseKV(rest)
-                kv["frame_len"]?.toIntOrNull()?.let { frameLenRef.set(it) }
-                kv["max_members"]?.toIntOrNull()?.let { maxMembersRef.set(it) }
-                kv["members"]?.toIntOrNull()?.let { membersRef.set(it) }
-                helloed.countDown()
-                // Re-publish last frame after a reconnect handshake.
-                lastFrame?.let { frame ->
-                    val bytes = frame.toByteArray(StandardCharsets.ISO_8859_1)
-                    send("SET " + Base64.getEncoder().encodeToString(bytes))
+                // Bare "OK" replies to SET; only the handshake carries frame_len.
+                if (kv.containsKey("frame_len") || helloed.count > 0) {
+                    kv["frame_len"]?.toIntOrNull()?.let { frameLenRef.set(it) }
+                    kv["max_members"]?.toIntOrNull()?.let { maxMembersRef.set(it) }
+                    kv["members"]?.toIntOrNull()?.let { membersRef.set(it) }
+                    helloed.countDown()
+                    // Re-publish last frame after a reconnect handshake.
+                    lastFrame?.let { frame ->
+                        val bytes = frame.toByteArray(StandardCharsets.ISO_8859_1)
+                        send("SET " + Base64.getEncoder().encodeToString(bytes))
+                    }
                 }
             }
             "ERR" -> {
@@ -250,7 +305,7 @@ class TcpLinkHost(
     }.toMap()
 
     private fun parseAddr(s: String): Pair<String, Int> {
-        val v = s.trim().removePrefix("tcp://")
+        val v = s.trim().removePrefix("tcp://").removePrefix("tls://")
         val idx = v.lastIndexOf(':')
         if (idx <= 0) return v to 7480
         val host = v.substring(0, idx).trim().ifBlank { "127.0.0.1" }

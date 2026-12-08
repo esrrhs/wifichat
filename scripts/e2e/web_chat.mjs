@@ -118,7 +118,28 @@ try {
   }
   const meta = await page.locator("#meta").innerText();
   console.log(`>> boards visible: ${boardCount}  meta=${meta}`);
-  console.log("PASS: CLI ↔ web WASM chat and board list");
+
+  // Web -> CLI file (small payload through the encrypted engine).
+  const fileName = env("MSG_FILE", `web-file-${Date.now()}.txt`);
+  const fileBody = env("MSG_FILE_BODY", `wifichat-web-file-${Date.now()}`);
+  await page.evaluate(({ name, body }) => {
+    const input = document.getElementById("file");
+    const dt = new DataTransfer();
+    dt.items.add(new File([body], name, { type: "text/plain" }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, { name: fileName, body: fileBody });
+  if (cliOut) {
+    await waitFileContains(cliOut, fileName, timeoutMs);
+    console.log(`>> CLI received web file: ${fileName}`);
+  } else {
+    await page.waitForFunction((n) => (document.getElementById("log")?.innerText || "").includes(n), fileName, {
+      timeout: timeoutMs,
+    });
+    console.log(">> web log shows own file send (no CLI_OUT)");
+  }
+
+  console.log("PASS: CLI ↔ web WASM chat, board list, and web file send");
 } finally {
   await browser.close();
 }

@@ -34,11 +34,12 @@
     <label>Room <input id="room" placeholder="lobby" autocomplete="off"></label>
     <label>Nick <input id="nick" placeholder="optional" autocomplete="off"></label>
     <label>Passphrase <input id="key" type="password" placeholder="room passphrase" autocomplete="off"></label>
+    <label>Server token <input id="token" type="password" placeholder="optional JOIN token" autocomplete="off"></label>
     <div class="row">
       <button id="btn-chat" type="button">Join chat</button>
       <button id="btn-view" type="button" class="secondary">View boards only</button>
     </div>
-    <p class="hint">A 128-bit room key is generated automatically and kept in the URL fragment; it is never sent to the server. Clearing it generates a fresh key. Use Copy invite to share the encrypted room. Board view is read-only and does not take a slot.</p>
+    <p class="hint">A 128-bit room key is generated automatically and kept in the URL fragment; it is never sent to the server. Clearing it generates a fresh key. Use Copy invite to share the encrypted room. The optional server token is an admission secret for boardsrv JOIN only — never the room key. Board view is read-only and does not take a slot.</p>
     <p class="status" id="status"></p>
   </section>
   <nav class="bar hidden" id="bar">
@@ -53,6 +54,8 @@
       <div id="log" class="log"></div>
       <form id="composer">
         <input id="draft" placeholder="Message…" autocomplete="off">
+        <input id="file" type="file" class="hidden" />
+        <button id="btn-file" type="button" class="secondary" title="Send a file">Attach</button>
         <button type="submit">Send</button>
       </form>
     </section>

@@ -53,9 +53,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Float64Var(&cfg.Redundancy, "redundancy", 0.55, "Cauchy MDS parity ratio for broadcasts")
 	fs.StringVar(&cfg.Server, "server", "", "Board server host:port (implies --driver tcp)")
 	fs.StringVar(&cfg.Room, "room", "lobby", "Board-server room name")
+	fs.StringVar(&cfg.JoinToken, "join-token", "", "Board-server admission token (not the room key)")
+	fs.BoolVar(&cfg.TLS, "tls", false, "Use TLS when dialing the board server")
+	fs.BoolVar(&cfg.TLSInsecure, "tls-insecure", false, "Skip TLS certificate verify (self-signed lab)")
 	listen := fs.String("listen", "0.0.0.0:7480", "Listen address for 'serve'")
 	frameLen := fs.Int("frame-len", 255, "Board frame length for 'serve' (announced at handshake)")
 	maxMembers := fs.Int("max-members", 16, "Max writers per room for 'serve'")
+	tlsCert := fs.String("tls-cert", "", "TLS certificate PEM for 'serve'")
+	tlsKey := fs.String("tls-key", "", "TLS private key PEM for 'serve'")
 
 	if err := fs.Parse(reorderFlags(fs, args)); err != nil {
 		return 2
@@ -91,7 +96,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "drivers":
 		return cli.CmdDrivers(stdout)
 	case "serve":
-		return cli.CmdServe(*listen, *frameLen, *maxMembers, stdout)
+		return cli.CmdServe(*listen, *frameLen, *maxMembers, cfg.JoinToken, *tlsCert, *tlsKey, stdout)
 	case "help", "-h", "--help":
 		cli.PrintUsage(stdout)
 		return 0

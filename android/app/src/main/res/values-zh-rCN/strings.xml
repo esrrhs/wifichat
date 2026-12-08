@@ -34,9 +34,9 @@
     <string name="encryption_pending">正在等待加密房间密钥…</string>
     <string name="btn_copy_invite">复制邀请</string>
     <string name="btn_new_key">换新密钥</string>
-    <string name="toast_invite_copied">已复制加密房间密钥 —— 分享给对方即可加入</string>
-    <string name="invite_hint">只有持有这串 128 位密钥的人才能读懂本房间。把对方的密钥粘贴到上方即可加入其房间。</string>
-    <string name="room_key_placeholder">粘贴邀请密钥以加入其他加密房间</string>
+    <string name="toast_invite_copied">已复制邀请链接 —— 分享给对方即可加入加密房间</string>
+    <string name="invite_hint">「复制邀请」会分享带 fragment 密钥的链接；仍可粘贴纯密钥。</string>
+    <string name="room_key_placeholder">粘贴邀请链接或房间密钥</string>
     <string name="room_join">加入</string>
     <string name="dm_header_peer">端到端私聊 · %1$s (%2$s)</string>
     <string name="dm_switch">切换</string>
@@ -162,4 +162,8 @@
     <string name="pair_err_no_port">未发现配对端口 — 请保持「使用配对码配对设备」弹窗处于打开状态</string>
     <string name="pair_ok_pending">配对成功，Shell 连接待就绪 — 请保持「无线调试」开启</string>
     <string name="pair_ok_ready">配对成功且 Shell 已就绪</string>
+    <string name="settings_tcp_token">服务器入房口令</string>
+    <string name="settings_tcp_token_hint">可选 JOIN 口令（不是房间密钥）</string>
+    <string name="settings_tcp_tls">使用 TLS</string>
+    <string name="settings_tcp_tls_insecure">允许自签证书（实验）</string>
 </resources>

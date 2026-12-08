@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.esrrhs.wifichat.data.ChatPrefs
+import com.esrrhs.wifichat.data.InviteLink
 import com.esrrhs.wifichat.data.LocaleHelper
 import com.esrrhs.wifichat.data.UserPrefs
 import com.esrrhs.wifichat.service.WifiChatService
@@ -239,6 +240,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             transport = p.transport,
             tcpServer = p.tcpServer,
             tcpRoom = p.tcpRoom.ifBlank { "lobby" },
+            tcpToken = p.tcpToken,
+            tcpTLS = p.tcpTLS,
+            tcpTLSInsecure = p.tcpTLSInsecure,
         )
         // Rejected while the app is not in the foreground (e.g. launched behind the keyguard);
         // MainActivity.onResume calls ensureStarted() again so the link still comes up.
@@ -296,8 +300,38 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         WifiChatService.instance?.setRoomKey(key)
     }
 
-    fun joinRoom(key: String) {
-        applyKey(key)
+    fun joinRoom(raw: String) {
+        applyInvite(raw)
+    }
+
+    fun applyInvite(raw: String) {
+        val invite = InviteLink.parse(raw) ?: return
+        if (invite.key.isNotBlank()) {
+            applyKey(invite.key)
+        }
+        val wantsTcp = invite.transport == ChatPrefs.TRANSPORT_TCP || !invite.server.isNullOrBlank()
+        if (wantsTcp || !invite.room.isNullOrBlank() || !invite.token.isNullOrBlank()) {
+            savePrefs { p ->
+                p.copy(
+                    transport = if (wantsTcp) ChatPrefs.TRANSPORT_TCP else p.transport,
+                    tcpServer = invite.server?.takeIf { it.isNotBlank() } ?: p.tcpServer,
+                    tcpRoom = invite.room?.takeIf { it.isNotBlank() } ?: p.tcpRoom,
+                    tcpToken = invite.token ?: p.tcpToken,
+                )
+            }
+        }
+    }
+
+    fun buildInviteLink(): String {
+        val p = chatPrefs.value
+        val key = _link.value.roomKey.ifBlank { p.key }
+        return InviteLink.build(
+            key = key,
+            server = p.tcpServer.takeIf { p.transport == ChatPrefs.TRANSPORT_TCP && it.isNotBlank() },
+            room = p.tcpRoom.takeIf { p.transport == ChatPrefs.TRANSPORT_TCP },
+            token = p.tcpToken.takeIf { p.transport == ChatPrefs.TRANSPORT_TCP && it.isNotBlank() },
+            transport = p.transport,
+        )
     }
 
     fun rotateKey() {

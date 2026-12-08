@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
             applyLaunchExtras(intent)
         } else if (intent?.getBooleanExtra("demo", false) == true) {
             vm.loadDemoData()
+        } else {
+            applyInviteIntent(intent)
         }
         setContent {
             val prefs by vm.chatPrefs.collectAsStateWithLifecycle()
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyLaunchExtras(intent)
+        applyInviteIntent(intent)
     }
 
     override fun onResume() {
@@ -130,6 +133,12 @@ class MainActivity : ComponentActivity() {
                 peerId = intent.getStringExtra("mock_id"),
             )
         }
+    }
+
+    private fun applyInviteIntent(intent: Intent?) {
+        val data = intent?.dataString ?: return
+        if (data.isBlank()) return
+        vm.applyInvite(data)
     }
 
     private fun ensurePermissions() {
